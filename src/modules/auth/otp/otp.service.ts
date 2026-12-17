@@ -1,0 +1,112 @@
+import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import type { Identifier } from '../../../common/identifier/identifier.js';
+import type { Env } from '../../../config/env.validation.js';
+import { PrismaService } from '../../../database/prisma.service.js';
+import {
+  OTP_LENGTH,
+  OTP_MAX_ATTEMPTS,
+  OTP_MAX_PER_HOUR,
+  OTP_RESEND_COOLDOWN_MS,
+  OTP_TTL_MS,
+} from './otp.constants.js';
+import { OtpSender } from './otp-sender.js';
+
+@Injectable()
+export class OtpService {
+  private readonly secret: string;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sender: OtpSender,
+    config: ConfigService<Env, true>,
+  ) {
+    this.secret = config.get('OTP_SECRET', { infer: true });
+  }
+
+  /** Creates a code for the identifier, invalidates earlier ones, and sends it. */
+  async send(identifier: Identifier): Promise<{ expiresIn: number }> {
+    const now = new Date();
+    const hourAgo = new Date(now.getTime() - 60 * 60_000);
+    const recent = await this.prisma.otpCode.findMany({
+      where: { identifier: identifier.value, createdAt: { gt: hourAgo } },
+      select: { createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const last = recent[0]?.createdAt.getTime();
+    if (last !== undefined && now.getTime() - last < OTP_RESEND_COOLDOWN_MS) {
+      const retryAfter = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now.getTime() - last)) / 1000);
+      throw new HttpException(
+        { statusCode: 429, message: `Please wait ${retryAfter}s before requesting another code`, retryAfter },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (recent.length >= OTP_MAX_PER_HOUR) {
+      throw new HttpException(
+        { statusCode: 429, message: 'Too many codes requested. Try again later.' },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const code = randomInt(0, 10 ** OTP_LENGTH).toString().padStart(OTP_LENGTH, '0');
+    const [, , created] = await this.prisma.$transaction([
+      // Only the newest code works.
+      this.prisma.otpCode.updateMany({
+        where: { identifier: identifier.value, consumedAt: null, expiresAt: { gt: now } },
+        data: { expiresAt: now },
+      }),
+      // Old rows are only kept as long as the hourly limit needs them.
+      this.prisma.otpCode.deleteMany({ where: { identifier: identifier.value, createdAt: { lte: hourAgo } } }),
+      this.prisma.otpCode.create({
+        data: {
+          identifier: identifier.value,
+          codeHash: this.hash(identifier, code),
+          expiresAt: new Date(now.getTime() + OTP_TTL_MS),
+        },
+      }),
+    ]);
+
+    try {
+      await this.sender.send(identifier, code);
+    } catch (error) {
+      // Not delivered: drop it, so it doesn't count toward the cooldown or the hourly limit.
+      await this.prisma.otpCode.delete({ where: { id: created.id } });
+      throw error;
+    }
+    return { expiresIn: OTP_TTL_MS / 1000 };
+  }
+
+  /** True once per code: when it is the identifier's latest, unexpired, unused code and attempts remain. */
+  async verify(identifier: Identifier, code: string): Promise<boolean> {
+    const now = new Date();
+    const otp = await this.prisma.otpCode.findFirst({
+      where: { identifier: identifier.value, consumedAt: null, expiresAt: { gt: now } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!otp) return false;
+
+    // Count the attempt before comparing, in one conditional write, so parallel guesses can't exceed the limit.
+    const counted = await this.prisma.otpCode.updateMany({
+      where: { id: otp.id, consumedAt: null, attempts: { lt: OTP_MAX_ATTEMPTS } },
+      data: { attempts: { increment: 1 } },
+    });
+    if (counted.count === 0) return false;
+
+    const expected = Buffer.from(otp.codeHash, 'hex');
+    const actual = Buffer.from(this.hash(identifier, code), 'hex');
+    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return false;
+
+    // Single use: of two requests with the right code, only one consumes it.
+    const consumed = await this.prisma.otpCode.updateMany({
+      where: { id: otp.id, consumedAt: null },
+      data: { consumedAt: now },
+    });
+    return consumed.count === 1;
+  }
+
+  private hash(identifier: Identifier, code: string): string {
+    return createHmac('sha256', this.secret).update(`${identifier.value}:${code}`).digest('hex');
+  }
+}
