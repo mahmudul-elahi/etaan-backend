@@ -6,34 +6,42 @@ import { getDiskToken, uploadToDisk, type StorageDisk } from '@nestjs/storage';
 import type { Env } from '../../core/config/env.validation.js';
 import { AdminMediaFilesController } from './admin-media-files.controller.js';
 import { AdminMediaFoldersController } from './admin-media-folders.controller.js';
+import { withChecksum } from './checksum-upload.js';
 import { ImageOptimizer } from './image-optimizer.service.js';
 import { MediaFilesService } from './media-files.service.js';
 import { MediaFoldersService } from './media-folders.service.js';
 import {
   FILES_PREFIX,
+  IMMUTABLE,
   MEDIA_DISK,
   MediaStorageModule,
 } from './media-storage.js';
 import { detectMediaType } from './media-types.js';
+import { MediaUsageService } from './media-usage.service.js';
 import { PublicMediaController } from './public-media.controller.js';
+import { VideoProcessor } from './video-processor.service.js';
 
 /**
- * Media library. Admins: /admin/media/folders and /admin/media/files (upload, list, rename, move, delete).
- * Everyone: /public/media/files/<name>, the files themselves.
+ * Media library. Admins: /admin/media/folders and /admin/media/files (upload, list, rename, move,
+ * bulk actions, stats). Everyone: /public/media/files/<name>, the files themselves.
+ * Other modules import it for MediaUsageService, to record which files they use.
  */
 @Module({
   imports: [
     MediaStorageModule,
-    // Uploads stream straight to the media disk; the type is detected from the bytes, never the client's claim.
+    // Uploads stream straight to the media disk; the type is detected from the bytes, never the
+    // client's claim, and each file's SHA-256 is computed on the way, to spot duplicates.
     MulterModule.registerAsync({
       inject: [ConfigService, getDiskToken(MEDIA_DISK)],
       useFactory: (config: ConfigService<Env, true>, disk: StorageDisk) => ({
-        storage: uploadToDisk({
-          disk,
-          key: (file) => `${FILES_PREFIX}${randomUUID()}${file.extension}`,
-          detectContentType: detectMediaType,
-          cacheControl: 'public, max-age=31536000, immutable',
-        }),
+        storage: withChecksum(
+          uploadToDisk({
+            disk,
+            key: (file) => `${FILES_PREFIX}${randomUUID()}${file.extension}`,
+            detectContentType: detectMediaType,
+            cacheControl: IMMUTABLE,
+          }),
+        ),
         limits: {
           fileSize:
             config.get('MEDIA_MAX_FILE_MB', { infer: true }) * 1024 * 1024,
@@ -49,6 +57,13 @@ import { PublicMediaController } from './public-media.controller.js';
     AdminMediaFilesController,
     PublicMediaController,
   ],
-  providers: [MediaFilesService, MediaFoldersService, ImageOptimizer],
+  providers: [
+    MediaFilesService,
+    MediaFoldersService,
+    ImageOptimizer,
+    VideoProcessor,
+    MediaUsageService,
+  ],
+  exports: [MediaUsageService],
 })
 export class MediaModule {}

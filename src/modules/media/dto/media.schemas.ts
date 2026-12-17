@@ -26,6 +26,9 @@ const folderName = z
 
 export const idParamSchema = z.uuid();
 
+/** A yes/no query parameter: ?force=true. */
+const flag = z.stringbool().default(false);
+
 // ---- Folders ----
 
 export const listFoldersQuerySchema = z.object({
@@ -64,6 +67,31 @@ export const folderResponseSchema = z.object({
   updatedAt: z.iso.datetime(),
 });
 
+export const deleteFolderQuerySchema = z.object({
+  recursive: flag.meta({
+    description: 'Also delete everything inside: subfolders and their files',
+  }),
+  force: flag.meta({
+    description: 'With recursive: delete files that are in use too',
+  }),
+});
+export type DeleteFolderQuery = z.output<typeof deleteFolderQuerySchema>;
+
+export type FolderTreeNode = {
+  id: string;
+  name: string;
+  fileCount: number;
+  children: FolderTreeNode[];
+};
+export const folderTreeNodeSchema: z.ZodType<FolderTreeNode> = z.lazy(() =>
+  z.object({
+    id: z.uuid(),
+    name: z.string(),
+    fileCount: z.number().int(),
+    children: z.array(folderTreeNodeSchema),
+  }),
+);
+
 export const folderDetailResponseSchema = folderResponseSchema.extend({
   path: z.array(z.object({ id: z.uuid(), name: z.string() })).meta({
     description:
@@ -80,6 +108,12 @@ export const mediaKindSchema = z.enum([
   'DOCUMENT',
   'OTHER',
 ]);
+export const mediaStatusSchema = z
+  .enum(['PROCESSING', 'READY', 'FAILED'])
+  .meta({
+    description:
+      'Videos are PROCESSING while their poster is made and they are compressed',
+  });
 
 export const listFilesQuerySchema = z.object({
   folderId: folderRef.optional().meta({
@@ -87,13 +121,16 @@ export const listFilesQuerySchema = z.object({
       'Only this folder (`root` for the top level). Omit for all folders.',
   }),
   kind: mediaKindSchema.optional(),
+  status: mediaStatusSchema.optional(),
   search: z
     .string()
     .trim()
     .min(1)
     .max(100)
     .optional()
-    .meta({ description: 'Part of the file name' }),
+    .meta({ description: 'Part of the file name or alt text' }),
+  sort: z.enum(['createdAt', 'name', 'size']).default('createdAt'),
+  order: z.enum(['asc', 'desc']).default('desc'),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
@@ -111,15 +148,52 @@ export const uploadBodySchema = z.object({
 export const updateFileSchema = z
   .object({
     name: z.string().trim().min(1).max(255).optional(),
+    altText: z.string().trim().max(500).nullable().optional().meta({
+      description:
+        'Describes the image for screen readers and search engines; null clears it',
+    }),
+    caption: z
+      .string()
+      .trim()
+      .max(1000)
+      .nullable()
+      .optional()
+      .meta({ description: 'null clears it' }),
     folderId: folderRef
       .optional()
       .meta({ description: 'Move into this folder; `root` for the top level' }),
   })
   .refine(
-    (body) => body.name !== undefined || body.folderId !== undefined,
-    'Send a name or a folderId',
+    (body) => Object.values(body).some((value) => value !== undefined),
+    'Send at least one of name, altText, caption, folderId',
   );
 export type UpdateFileDto = z.output<typeof updateFileSchema>;
+
+const fileIds = z
+  .array(z.uuid())
+  .min(1)
+  .max(100)
+  .meta({ description: 'Up to 100 file ids' });
+
+export const bulkMoveSchema = z.object({
+  ids: fileIds,
+  folderId: folderRef,
+});
+export type BulkMoveDto = z.output<typeof bulkMoveSchema>;
+
+export const bulkDeleteSchema = z.object({
+  ids: fileIds,
+  force: z
+    .boolean()
+    .default(false)
+    .meta({ description: 'Delete files that are in use too' }),
+});
+export type BulkDeleteDto = z.output<typeof bulkDeleteSchema>;
+
+export const deleteFileQuerySchema = z.object({
+  force: flag.meta({ description: 'Delete even if the file is in use' }),
+});
+export type DeleteFileQuery = z.output<typeof deleteFileQuerySchema>;
 
 export const fileResponseSchema = z.object({
   id: z.uuid(),
@@ -134,11 +208,27 @@ export const fileResponseSchema = z.object({
     .meta({ description: 'Bytes uploaded, before optimizing' }),
   width: z.number().int().nullable(),
   height: z.number().int().nullable(),
-  url: z.url(),
-  thumbnailUrl: z
+  durationSeconds: z
+    .number()
+    .nullable()
+    .meta({ description: 'Videos and audio' }),
+  altText: z.string().nullable(),
+  caption: z.string().nullable(),
+  status: mediaStatusSchema,
+  url: z
+    .url()
+    .meta({ description: 'For videos, changes once compression finishes' }),
+  thumbnailUrl: z.url().nullable().meta({
+    description: 'Small WebP preview; images, and videos once processed',
+  }),
+  posterUrl: z
     .url()
     .nullable()
-    .meta({ description: 'Small WebP preview; images only' }),
+    .meta({ description: 'Full-size frame for video players; videos only' }),
+  usageCount: z
+    .number()
+    .int()
+    .meta({ description: 'How many places use this file' }),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -148,4 +238,42 @@ export const filePageResponseSchema = z.object({
   total: z.number().int(),
   page: z.number().int(),
   limit: z.number().int(),
+});
+
+export const uploadResponseSchema = z.array(
+  fileResponseSchema.extend({
+    duplicate: z.boolean().meta({
+      description:
+        'True when the same file was already in the library: this is that file, and nothing new was stored',
+    }),
+  }),
+);
+
+export const fileDetailResponseSchema = fileResponseSchema.extend({
+  usages: z.array(
+    z.object({
+      entityType: z.string(),
+      entityId: z.string(),
+      field: z.string(),
+    }),
+  ),
+});
+
+const kindStats = z.object({ count: z.number().int(), size: z.number().int() });
+export const statsResponseSchema = z.object({
+  files: z.number().int(),
+  folders: z.number().int(),
+  totalSize: z.number().int().meta({ description: 'Bytes stored' }),
+  totalOriginalSize: z.number().int().meta({ description: 'Bytes uploaded' }),
+  savedSize: z
+    .number()
+    .int()
+    .meta({ description: 'Bytes saved by optimizing' }),
+  byKind: z.object({
+    IMAGE: kindStats,
+    VIDEO: kindStats,
+    AUDIO: kindStats,
+    DOCUMENT: kindStats,
+    OTHER: kindStats,
+  }),
 });

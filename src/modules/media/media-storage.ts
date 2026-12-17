@@ -14,6 +14,12 @@ export const MEDIA_DISK = 'media';
 /** Files are stored under this prefix, e.g. files/<uuid>.webp. Keys are random and never reused. */
 export const FILES_PREFIX = 'files/';
 
+/** Stored files never change at their key, so browsers and CDNs may keep them for a year. */
+export const IMMUTABLE = 'public, max-age=31536000, immutable';
+
+/** A key without its extension, for the keys derived from it: files/<uuid>.png → files/<uuid>. */
+export const keyStem = (key: string) => key.replace(/\.[^./]*$/, '');
+
 function createMediaDisk(config: ConfigService<Env, true>): StorageDisk {
   if (config.get('MEDIA_DISK', { infer: true }) === 's3') {
     return new S3Disk({

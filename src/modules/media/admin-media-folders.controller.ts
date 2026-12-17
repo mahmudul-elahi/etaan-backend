@@ -21,12 +21,15 @@ import { AdminController } from '../../core/decorators/admin-controller.decorato
 import { errorResponseSchema } from '../../core/schemas/error.schema.js';
 import {
   createFolderSchema,
+  deleteFolderQuerySchema,
+  folderTreeNodeSchema,
   folderDetailResponseSchema,
   folderResponseSchema,
   idParamSchema,
   listFoldersQuerySchema,
   updateFolderSchema,
   type CreateFolderDto,
+  type DeleteFolderQuery,
   type ListFoldersQuery,
   type UpdateFolderDto,
 } from './dto/media.schemas.js';
@@ -49,6 +52,16 @@ export class AdminMediaFoldersController {
   @ApiOkResponse({ standardSchema: z.array(folderResponseSchema) })
   list(@Query({ schema: listFoldersQuerySchema }) query: ListFoldersQuery) {
     return this.folders.list(query.parentId);
+  }
+
+  @Get('tree')
+  @ApiOperation({
+    summary: 'All folders, nested',
+    description: 'In one call: for a sidebar or a "move to" picker.',
+  })
+  @ApiOkResponse({ standardSchema: z.array(folderTreeNodeSchema) })
+  tree() {
+    return this.folders.tree();
   }
 
   @Get(':id')
@@ -85,13 +98,22 @@ export class AdminMediaFoldersController {
 
   @Delete(':id')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Delete an empty folder' })
+  @ApiOperation({
+    summary: 'Delete a folder',
+    description:
+      'Only an empty folder, unless recursive=true, which deletes its subfolders and files too. ' +
+      'Files in use stop a recursive delete unless force=true.',
+  })
   @ApiNoContentResponse({ description: 'Deleted' })
   @ApiConflictResponse({
-    description: 'The folder still has files or folders',
+    description:
+      'The folder is not empty (send recursive), or a file inside is in use (send force)',
     standardSchema: errorResponseSchema,
   })
-  delete(@Param('id', { schema: idParamSchema }) id: string) {
-    return this.folders.delete(id);
+  delete(
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Query({ schema: deleteFolderQuerySchema }) query: DeleteFolderQuery,
+  ) {
+    return this.folders.delete(id, query);
   }
 }

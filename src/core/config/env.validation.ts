@@ -100,6 +100,17 @@ const envSchema = z
     /** Longest side of image thumbnails, in pixels. */
     MEDIA_THUMBNAIL_SIZE: count.default(400),
 
+    /** Make a poster image for each video, in the background (needs ffmpeg). */
+    MEDIA_VIDEO_PROCESSING: z.stringbool().default(true),
+    /** Also re-encode videos to H.264 MP4, keeping the result only when it is smaller. */
+    MEDIA_VIDEO_COMPRESS: z.stringbool().default(true),
+    /** Compressed videos are shrunk to at most this height (1080 = Full HD). */
+    MEDIA_VIDEO_MAX_HEIGHT: count.default(1080),
+    /** H.264 quality: lower is better and bigger. 23 is high quality, 28 a good balance. */
+    MEDIA_VIDEO_CRF: z.coerce.number().int().min(0).max(51).default(28),
+    FFMPEG_PATH: z.string().default('ffmpeg'),
+    FFPROBE_PATH: z.string().default('ffprobe'),
+
     /** For MEDIA_DISK=s3. */
     S3_BUCKET: optionalString,
     /** e.g. us-east-1; `auto` for Cloudflare R2. */

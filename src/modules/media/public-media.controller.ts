@@ -3,11 +3,11 @@ import { InjectDisk, serveFile, type StorageDisk } from '@nestjs/storage';
 import { ApiOkResponse, ApiOperation, ApiProduces } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { PublicController } from '../../core/decorators/public-controller.decorator.js';
-import { FILES_PREFIX, MEDIA_DISK } from './media-storage.js';
+import { FILES_PREFIX, IMMUTABLE, MEDIA_DISK } from './media-storage.js';
 
-/** A stored file name: the random id the upload got, an optional -thumb, and an extension. */
+/** A stored file name: the random id the upload got, an optional -thumb / -poster / -v (compressed video), and an extension. */
 const FILE_NAME =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-thumb)?(\.[a-z0-9]{1,10})?$/;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-(thumb|poster|v))?(\.[a-z0-9]{1,10})?$/;
 
 @PublicController('media', 'Media')
 export class PublicMediaController {
@@ -33,7 +33,7 @@ export class PublicMediaController {
       req,
       res,
       disposition: 'inline',
-      cacheControl: 'public, max-age=31536000, immutable',
+      cacheControl: IMMUTABLE,
     });
   }
 }

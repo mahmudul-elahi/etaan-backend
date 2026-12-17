@@ -66,6 +66,13 @@ model RevokedRefreshTokenFamily {
   revokedAt DateTime @default(now())
 }
 
+/// Videos are PROCESSING while a background job makes their poster and compresses them.
+enum MediaStatus {
+  PROCESSING
+  READY
+  FAILED
+}
+
 enum MediaKind {
   IMAGE
   VIDEO
@@ -91,29 +98,58 @@ model MediaFolder {
 
 /// An uploaded file. Images are stored as optimized WebP; other files as uploaded.
 model MediaFile {
-  id           String    @id @default(uuid()) @db.Uuid
-  folderId     String?   @db.Uuid
+  id              String      @id @default(uuid()) @db.Uuid
+  folderId        String?     @db.Uuid
   /// Display name, from the uploaded file name (renameable).
-  name         String
+  name            String
   /// Where the file is on the storage disk.
-  key          String    @unique
+  key             String      @unique
   /// Small WebP preview for images.
-  thumbnailKey String?   @unique
-  contentType  String
-  kind         MediaKind
+  thumbnailKey    String?     @unique
+  /// Full-size WebP frame for video players; videos only.
+  posterKey       String?     @unique
+  contentType     String
+  kind            MediaKind
   /// Bytes stored.
-  size         Int
+  size            Int
   /// Bytes uploaded, before optimizing.
-  originalSize Int
-  width        Int?
-  height       Int?
-  uploadedById String?   @db.Uuid
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  originalSize    Int
+  width           Int?
+  height          Int?
+  /// Videos and audio.
+  durationSeconds Float?
+  /// Describes the image for screen readers and search engines.
+  altText         String?
+  caption         String?
+  /// SHA-256 of the uploaded bytes, to spot the same file uploaded twice.
+  checksum        String?
+  status          MediaStatus @default(READY)
+  uploadedById    String?     @db.Uuid
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
 
   folder     MediaFolder? @relation(fields: [folderId], references: [id], onDelete: Restrict)
   uploadedBy User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  usages     MediaUsage[]
 
   @@index([folderId, createdAt])
   @@index([kind])
+  @@index([checksum])
+  @@index([status])
+}
+
+/// Where a media file is used, e.g. entityType "product", entityId the product's id, field "gallery".
+/// Other modules record it through MediaUsageService; a file in use can't be deleted without force.
+model MediaUsage {
+  id          String   @id @default(uuid()) @db.Uuid
+  mediaFileId String   @db.Uuid
+  entityType  String
+  entityId    String
+  field       String   @default("")
+  createdAt   DateTime @default(now())
+
+  mediaFile MediaFile @relation(fields: [mediaFileId], references: [id], onDelete: Cascade)
+
+  @@unique([mediaFileId, entityType, entityId, field])
+  @@index([entityType, entityId])
 }

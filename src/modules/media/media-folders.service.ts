@@ -5,7 +5,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service.js';
-import type { CreateFolderDto, UpdateFolderDto } from './dto/media.schemas.js';
+import type {
+  CreateFolderDto,
+  DeleteFolderQuery,
+  FolderTreeNode,
+  UpdateFolderDto,
+} from './dto/media.schemas.js';
+import { MediaFilesService } from './media-files.service.js';
 
 const withCounts = {
   _count: { select: { files: true, children: true } },
@@ -28,7 +34,41 @@ const toResponse = ({ _count, ...folder }: FolderRow) => ({
 
 @Injectable()
 export class MediaFoldersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly files: MediaFilesService,
+  ) {}
+
+  /** Every folder, nested, in one call: for a sidebar or a "move to" picker. */
+  async tree(): Promise<FolderTreeNode[]> {
+    const folders = await this.prisma.mediaFolder.findMany({
+      select: {
+        id: true,
+        name: true,
+        parentId: true,
+        _count: { select: { files: true } },
+      },
+      orderBy: { name: 'asc' },
+    });
+    const nodes = new Map<string, FolderTreeNode>(
+      folders.map((folder) => [
+        folder.id,
+        {
+          id: folder.id,
+          name: folder.name,
+          fileCount: folder._count.files,
+          children: [],
+        },
+      ]),
+    );
+    const roots: FolderTreeNode[] = [];
+    for (const folder of folders) {
+      const node = nodes.get(folder.id)!;
+      const parent = folder.parentId ? nodes.get(folder.parentId) : undefined;
+      (parent ? parent.children : roots).push(node);
+    }
+    return roots;
+  }
 
   async list(parentId: string | null) {
     if (parentId) await this.assertExists(parentId);
@@ -84,19 +124,43 @@ export class MediaFoldersService {
     return toResponse(updated);
   }
 
-  /** Only an empty folder can be deleted, so files are never removed by accident. */
-  async delete(id: string) {
+  /**
+   * Deletes a folder. Without `recursive`, only an empty one, so files are never removed by
+   * accident. With it, everything inside too; files in use stop it unless `force`.
+   */
+  async delete(id: string, { recursive, force }: DeleteFolderQuery) {
     const folder = await this.prisma.mediaFolder.findUnique({
       where: { id },
       include: withCounts,
     });
     if (!folder) throw new NotFoundException('Folder not found');
-    if (folder._count.files > 0 || folder._count.children > 0) {
-      throw new ConflictException(
-        'The folder is not empty. Move or delete its files and folders first.',
-      );
+    if (!recursive) {
+      if (folder._count.files > 0 || folder._count.children > 0) {
+        throw new ConflictException(
+          'The folder is not empty. Move or delete its files and folders first, or delete with recursive=true.',
+        );
+      }
+      await this.prisma.mediaFolder.delete({ where: { id } });
+      return;
     }
-    await this.prisma.mediaFolder.delete({ where: { id } });
+
+    // This folder and every folder under it, parents before children.
+    const ids = [id];
+    for (let i = 0; i < ids.length; i++) {
+      const children = await this.prisma.mediaFolder.findMany({
+        where: { parentId: ids[i] },
+        select: { id: true },
+      });
+      ids.push(...children.map((child) => child.id));
+    }
+    const files = await this.prisma.mediaFile.findMany({
+      where: { folderId: { in: ids } },
+    });
+    await this.files.remove(files, force);
+    // Children first: a folder can't be deleted while it still has subfolders.
+    for (const folderId of ids.reverse()) {
+      await this.prisma.mediaFolder.delete({ where: { id: folderId } });
+    }
   }
 
   async assertExists(id: string) {

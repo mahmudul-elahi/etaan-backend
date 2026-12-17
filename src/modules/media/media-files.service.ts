@@ -1,26 +1,35 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import {
-  InjectDisk,
-  type StorageDisk,
-  type StoredUpload,
-} from '@nestjs/storage';
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectDisk, type StorageDisk } from '@nestjs/storage';
 import type { Env } from '../../core/config/env.validation.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { MediaFile, Prisma } from '../../generated/prisma/client.js';
+import { MediaKind, MediaStatus } from '../../generated/prisma/enums.js';
+import type { ChecksummedUpload } from './checksum-upload.js';
 import type { ListFilesQuery, UpdateFileDto } from './dto/media.schemas.js';
 import { ImageOptimizer } from './image-optimizer.service.js';
-import { MediaFoldersService } from './media-folders.service.js';
-import { MEDIA_DISK } from './media-storage.js';
+import { IMMUTABLE, MEDIA_DISK, keyStem } from './media-storage.js';
 import {
   cleanFileName,
   isOptimizableImage,
   mediaKind,
   withExtension,
 } from './media-types.js';
+import { VideoProcessor } from './video-processor.service.js';
 
-/** Stored files never change at their key, so browsers and CDNs may keep them for a year. */
-const IMMUTABLE = 'public, max-age=31536000, immutable';
+const withUsageCount = { _count: { select: { usages: true } } } as const;
+type FileWithCount = MediaFile & { _count?: { usages: number } };
+
+/** Every storage key a file occupies. */
+const keysOf = (file: Pick<MediaFile, 'key' | 'thumbnailKey' | 'posterKey'>) =>
+  [file.key, file.thumbnailKey, file.posterKey].filter((key): key is string =>
+    Boolean(key),
+  );
 
 @Injectable()
 export class MediaFilesService {
@@ -29,8 +38,8 @@ export class MediaFilesService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly folders: MediaFoldersService,
     private readonly optimizer: ImageOptimizer,
+    private readonly videos: VideoProcessor,
     @InjectDisk(MEDIA_DISK) private readonly disk: StorageDisk,
     config: ConfigService<Env, true>,
   ) {
@@ -38,44 +47,90 @@ export class MediaFilesService {
   }
 
   /**
-   * Records uploads that the upload engine already stored, converting images to WebP.
-   * On failure, deletes everything this request stored, so nothing is left behind.
+   * Records uploads that the upload engine already stored. A file already in the library (same
+   * bytes) isn't stored twice: the existing one comes back with `duplicate: true`. Images become
+   * WebP; videos and audio are handed to the background processor. On failure, deletes everything
+   * this request stored, so nothing is left behind.
    */
   async createFromUploads(
-    uploads: StoredUpload[],
+    uploads: ChecksummedUpload[],
     folderId: string | null,
     uploadedById: string,
   ) {
     const stored = uploads.map((upload) => upload.key);
+    const results: (ReturnType<MediaFilesService['toResponse']> & {
+      duplicate: boolean;
+    })[] = [];
+    const toProcess: string[] = [];
     try {
-      if (folderId) await this.folders.assertExists(folderId);
-      const created: MediaFile[] = [];
+      if (folderId) await this.assertFolder(folderId);
       for (const upload of uploads) {
+        const existing = await this.prisma.mediaFile.findFirst({
+          where: {
+            checksum: upload.checksum,
+            status: { not: MediaStatus.FAILED },
+          },
+          include: withUsageCount,
+          orderBy: { createdAt: 'asc' },
+        });
+        if (existing) {
+          await this.disk.delete(upload.key);
+          results.push({ ...this.toResponse(existing), duplicate: true });
+          continue;
+        }
         const { data, keys } = await this.prepare(upload);
         stored.push(...keys);
-        created.push(
-          await this.prisma.mediaFile.create({
-            data: { ...data, folderId, uploadedById },
-          }),
-        );
+        const status = this.videos.handles(data.kind)
+          ? MediaStatus.PROCESSING
+          : MediaStatus.READY;
+        const file = await this.prisma.mediaFile.create({
+          data: {
+            ...data,
+            checksum: upload.checksum,
+            status,
+            folderId,
+            uploadedById,
+          },
+          include: withUsageCount,
+        });
+        if (status === MediaStatus.PROCESSING) toProcess.push(file.id);
+        results.push({ ...this.toResponse(file), duplicate: false });
       }
-      return created.map((file) => this.toResponse(file));
     } catch (error) {
       await this.disk.delete([...new Set(stored)]).catch(() => undefined);
       throw error;
     }
+    for (const id of toProcess) this.videos.enqueue(id);
+    return results;
   }
 
-  async list({ folderId, kind, search, page, limit }: ListFilesQuery) {
+  async list({
+    folderId,
+    kind,
+    status,
+    search,
+    sort,
+    order,
+    page,
+    limit,
+  }: ListFilesQuery) {
     const where: Prisma.MediaFileWhereInput = {
       ...(folderId !== undefined && { folderId }),
       ...(kind && { kind }),
-      ...(search && { name: { contains: search, mode: 'insensitive' } }),
+      ...(status && { status }),
+      ...(search && {
+        OR: [
+          { name: { contains: search, mode: 'insensitive' } },
+          { altText: { contains: search, mode: 'insensitive' } },
+        ],
+      }),
     };
     const [items, total] = await this.prisma.$transaction([
       this.prisma.mediaFile.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        include: withUsageCount,
+        // id last, so pages don't shuffle between equal values.
+        orderBy: [{ [sort]: order }, { id: order }],
         skip: (page - 1) * limit,
         take: limit,
       }),
@@ -89,44 +144,154 @@ export class MediaFilesService {
     };
   }
 
+  /** One file, with where it's used. */
   async get(id: string) {
-    return this.toResponse(await this.find(id));
+    const file = await this.prisma.mediaFile.findUnique({
+      where: { id },
+      include: {
+        ...withUsageCount,
+        usages: {
+          select: { entityType: true, entityId: true, field: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+    if (!file) throw new NotFoundException('File not found');
+    const { usages, ...rest } = file;
+    return { ...this.toResponse(rest), usages };
   }
 
-  async update(id: string, { name, folderId }: UpdateFileDto) {
-    const file = await this.find(id);
-    if (folderId) await this.folders.assertExists(folderId);
+  async update(
+    id: string,
+    { name, folderId, altText, caption }: UpdateFileDto,
+  ) {
+    await this.findOrThrow([id]);
+    if (folderId) await this.assertFolder(folderId);
     const updated = await this.prisma.mediaFile.update({
-      where: { id: file.id },
+      where: { id },
       data: {
         ...(name !== undefined && { name: cleanFileName(name) }),
         ...(folderId !== undefined && { folderId }),
+        ...(altText !== undefined && { altText }),
+        ...(caption !== undefined && { caption }),
       },
+      include: withUsageCount,
     });
     return this.toResponse(updated);
   }
 
-  async delete(id: string) {
-    const file = await this.find(id);
-    await this.prisma.mediaFile.delete({ where: { id: file.id } });
-    // The row goes first: a file the database no longer lists is harmless, a listed file that's gone isn't.
-    await this.disk
-      .delete([file.key, ...(file.thumbnailKey ? [file.thumbnailKey] : [])])
-      .catch((error: unknown) => {
-        this.logger.warn(`Could not delete ${file.key} from storage`, {
-          error: (error as Error).message,
-        });
-      });
+  /** Moves files into a folder (null: the top level). All or nothing. */
+  async move(ids: string[], folderId: string | null) {
+    await this.findOrThrow(ids);
+    if (folderId) await this.assertFolder(folderId);
+    const { count } = await this.prisma.mediaFile.updateMany({
+      where: { id: { in: ids } },
+      data: { folderId },
+    });
+    return { moved: count };
   }
 
-  private async find(id: string) {
-    const file = await this.prisma.mediaFile.findUnique({ where: { id } });
-    if (!file) throw new NotFoundException('File not found');
-    return file;
+  /**
+   * Deletes files from the library and from storage. Files that something uses (see
+   * MediaUsageService) are refused unless `force`, which also forgets those usages.
+   */
+  async delete(ids: string[], { force = false } = {}) {
+    const files = await this.findOrThrow(ids);
+    await this.remove(files, force);
+    return { deleted: files.length };
+  }
+
+  /** Deletes these files; for folder deletion too. Refuses files in use unless `force`. */
+  async remove(files: MediaFile[], force: boolean) {
+    if (files.length === 0) return;
+    const ids = files.map((file) => file.id);
+    if (!force) {
+      const inUse = await this.prisma.mediaUsage.findMany({
+        where: { mediaFileId: { in: ids } },
+        select: { mediaFile: { select: { name: true } } },
+        distinct: ['mediaFileId'],
+        take: 5,
+      });
+      if (inUse.length > 0) {
+        const names = inUse
+          .map((usage) => `"${usage.mediaFile.name}"`)
+          .join(', ');
+        throw new ConflictException(
+          `In use, so not deleted: ${names}. Remove them where they're used, or delete with force=true.`,
+        );
+      }
+    }
+    // Rows first (usages cascade): a stored file nothing lists is harmless, a listed file that's gone isn't.
+    await this.prisma.mediaFile.deleteMany({ where: { id: { in: ids } } });
+    await this.disk.delete(files.flatMap(keysOf)).catch((error: unknown) => {
+      this.logger.warn(
+        `Could not delete ${files.length} file(s) from storage`,
+        { error: (error as Error).message },
+      );
+    });
+  }
+
+  /** Totals for a dashboard: files and bytes by kind, and what optimizing saved. */
+  async stats() {
+    const [byKind, folders] = await this.prisma.$transaction([
+      this.prisma.mediaFile.groupBy({
+        by: ['kind'],
+        orderBy: { kind: 'asc' },
+        _count: { _all: true },
+        _sum: { size: true, originalSize: true },
+      }),
+      this.prisma.mediaFolder.count(),
+    ]);
+    const kinds = Object.fromEntries(
+      Object.values(MediaKind).map((kind) => {
+        const row = byKind.find((entry) => entry.kind === kind);
+        const count =
+          typeof row?._count === 'object' ? (row._count._all ?? 0) : 0;
+        return [kind, { count, size: row?._sum?.size ?? 0 }];
+      }),
+    ) as Record<MediaKind, { count: number; size: number }>;
+    const totalSize = byKind.reduce(
+      (sum, row) => sum + (row._sum?.size ?? 0),
+      0,
+    );
+    const totalOriginalSize = byKind.reduce(
+      (sum, row) => sum + (row._sum?.originalSize ?? 0),
+      0,
+    );
+    return {
+      files: Object.values(kinds).reduce((sum, kind) => sum + kind.count, 0),
+      folders,
+      totalSize,
+      totalOriginalSize,
+      savedSize: Math.max(0, totalOriginalSize - totalSize),
+      byKind: kinds,
+    };
+  }
+
+  private async findOrThrow(ids: string[]) {
+    const unique = [...new Set(ids)];
+    const files = await this.prisma.mediaFile.findMany({
+      where: { id: { in: unique } },
+    });
+    if (files.length !== unique.length) {
+      const found = new Set(files.map((file) => file.id));
+      const missing = unique.filter((id) => !found.has(id));
+      throw new NotFoundException(
+        missing.length === 1 && unique.length === 1
+          ? 'File not found'
+          : `Files not found: ${missing.join(', ')}`,
+      );
+    }
+    return files;
+  }
+
+  private async assertFolder(id: string) {
+    if ((await this.prisma.mediaFolder.count({ where: { id } })) === 0)
+      throw new NotFoundException('Folder not found');
   }
 
   /** The row for an upload; images become WebP plus a thumbnail. Returns the extra keys it stored. */
-  private async prepare(upload: StoredUpload) {
+  private async prepare(upload: ChecksummedUpload) {
     const name = cleanFileName(upload.originalname);
     const base = {
       name,
@@ -156,7 +321,7 @@ export class MediaFilesService {
       return { data: base, keys: [] };
     }
 
-    const stem = upload.key.replace(/\.[^./]*$/, '');
+    const stem = keyStem(upload.key);
     const key = `${stem}.webp`;
     const thumbnailKey = `${stem}-thumb.webp`;
     const options = { contentType: 'image/webp', cacheControl: IMMUTABLE };
@@ -183,13 +348,19 @@ export class MediaFilesService {
   private toResponse({
     key,
     thumbnailKey,
+    posterKey,
+    checksum: _checksum,
     uploadedById: _uploadedBy,
+    _count,
     ...file
-  }: MediaFile) {
+  }: FileWithCount) {
+    const url = (k: string | null) => (k ? `${this.publicUrl}/${k}` : null);
     return {
       ...file,
-      url: `${this.publicUrl}/${key}`,
-      thumbnailUrl: thumbnailKey ? `${this.publicUrl}/${thumbnailKey}` : null,
+      url: url(key)!,
+      thumbnailUrl: url(thumbnailKey),
+      posterUrl: url(posterKey),
+      usageCount: _count?.usages ?? 0,
     };
   }
 }

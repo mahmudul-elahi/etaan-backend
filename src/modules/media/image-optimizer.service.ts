@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Readable } from 'node:stream';
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 import type { Env } from '../../core/config/env.validation.js';
 
 export interface OptimizedImage {
@@ -26,8 +26,20 @@ export class ImageOptimizer {
 
   /** Rejects when the bytes aren't an image sharp can decode. */
   async optimize(input: Readable): Promise<OptimizedImage> {
-    // animated: GIFs and animated WebPs stay animated.
-    const pipeline = sharp({ animated: true })
+    const pipeline = this.webp(sharp({ animated: true }));
+    input.once('error', (error) => pipeline.destroy(error));
+    input.pipe(pipeline);
+    return this.finish(pipeline);
+  }
+
+  /** The same, from bytes in memory (a video frame). */
+  optimizeBuffer(input: Buffer): Promise<OptimizedImage> {
+    return this.finish(this.webp(sharp(input, { animated: true })));
+  }
+
+  // animated: GIFs and animated WebPs stay animated.
+  private webp(image: Sharp) {
+    return image
       .rotate()
       .resize({
         width: this.maxSize,
@@ -36,10 +48,10 @@ export class ImageOptimizer {
         withoutEnlargement: true,
       })
       .webp({ quality: this.quality, effort: 4 });
-    input.once('error', (error) => pipeline.destroy(error));
-    input.pipe(pipeline);
-    const { data, info } = await pipeline.toBuffer({ resolveWithObject: true });
+  }
 
+  private async finish(pipeline: Sharp): Promise<OptimizedImage> {
+    const { data, info } = await pipeline.toBuffer({ resolveWithObject: true });
     const thumbnail = await sharp(data)
       .resize({
         width: this.thumbnailSize,
@@ -49,7 +61,6 @@ export class ImageOptimizer {
       })
       .webp({ quality: this.quality })
       .toBuffer();
-
     // For an animation, height is all frames stacked; pageHeight is one frame's.
     return {
       webp: data,
