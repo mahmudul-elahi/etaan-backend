@@ -8,6 +8,7 @@ import { PoliciesModule } from './core/policies/policies.module.js';
 import { DatabaseModule } from './core/database/database.module.js';
 import { SmsModule } from './integrations/sms/sms.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { MediaModule } from './modules/media/media.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { ObserveModule } from './core/config/observe.js';
 
@@ -55,6 +56,7 @@ import { ObserveModule } from './core/config/observe.js';
     // ---- Features (each one's routes use @PublicController, @UserController or @AdminController) ----
     AuthModule,
     UsersModule,
+    MediaModule,
   ],
 })
 export class AppModule {}

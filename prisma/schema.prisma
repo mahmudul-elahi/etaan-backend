@@ -26,6 +26,7 @@ model User {
   updatedAt DateTime @updatedAt
 
   refreshTokens RefreshToken[]
+  mediaFiles    MediaFile[]
 }
 
 /// One-time sign-in codes. Only an HMAC of the code is stored.
@@ -63,4 +64,56 @@ model RefreshToken {
 model RevokedRefreshTokenFamily {
   familyId  String   @id
   revokedAt DateTime @default(now())
+}
+
+enum MediaKind {
+  IMAGE
+  VIDEO
+  AUDIO
+  DOCUMENT
+  OTHER
+}
+
+/// A folder in the media library. Folders nest; parentId null is the top level.
+model MediaFolder {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  parentId  String?  @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  parent   MediaFolder?  @relation("MediaFolderTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children MediaFolder[] @relation("MediaFolderTree")
+  files    MediaFile[]
+
+  @@index([parentId])
+}
+
+/// An uploaded file. Images are stored as optimized WebP; other files as uploaded.
+model MediaFile {
+  id           String    @id @default(uuid()) @db.Uuid
+  folderId     String?   @db.Uuid
+  /// Display name, from the uploaded file name (renameable).
+  name         String
+  /// Where the file is on the storage disk.
+  key          String    @unique
+  /// Small WebP preview for images.
+  thumbnailKey String?   @unique
+  contentType  String
+  kind         MediaKind
+  /// Bytes stored.
+  size         Int
+  /// Bytes uploaded, before optimizing.
+  originalSize Int
+  width        Int?
+  height       Int?
+  uploadedById String?   @db.Uuid
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  folder     MediaFolder? @relation(fields: [folderId], references: [id], onDelete: Restrict)
+  uploadedBy User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([folderId, createdAt])
+  @@index([kind])
 }

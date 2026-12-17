@@ -10,5 +10,44 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  # S3-compatible storage for media uploads (MEDIA_DISK=s3).
+  # API on localhost:9010, web console on http://localhost:9011 (log in with the user and password below).
+  minio:
+    image: alpine/minio:latest-release
+    # The image's own user can't write to a fresh Docker volume; fine for local development.
+    user: root
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: etaan
+      MINIO_ROOT_PASSWORD: etaan-minio-secret
+    ports:
+      - '9010:9000'
+      - '9011:9001'
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://localhost:9000/minio/health/live']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Creates the media bucket once MinIO is up, then exits. Safe to rerun.
+  minio-init:
+    image: curlimages/curl:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - >-
+        code=$$(curl -s -o /dev/null -w '%{http_code}' -X PUT
+        --aws-sigv4 'aws:amz:us-east-1:s3' --user 'etaan:etaan-minio-secret'
+        http://minio:9000/etaan-media);
+        echo "create bucket etaan-media: HTTP $$code";
+        [ "$$code" = 200 ] || [ "$$code" = 409 ]
+    restart: 'no'
+
 volumes:
   pgdata:
+  miniodata:

@@ -78,10 +78,60 @@ const envSchema = z
     RATE_LIMIT_PER_MINUTE: count.default(60),
     OTP_SEND_PER_MINUTE: count.default(5),
     OTP_VERIFY_PER_MINUTE: count.default(10),
+
+    // ---- Media library ----
+    /** Where uploads are stored: a local folder, or an S3-compatible bucket (AWS S3, Cloudflare R2, MinIO). */
+    MEDIA_DISK: z.enum(['local', 's3']).default('local'),
+    /** The folder for MEDIA_DISK=local, relative to the project. */
+    MEDIA_LOCAL_ROOT: z.string().default('storage/media'),
+    /**
+     * Base URL that file URLs in API responses start with. Default: this API's own
+     * /api/v1/public/media route. Set it to a CDN or public bucket URL to serve files from there.
+     */
+    MEDIA_PUBLIC_URL: optionalString,
+    /** Largest file accepted, in megabytes. */
+    MEDIA_MAX_FILE_MB: count.default(100),
+    /** Files per upload request. */
+    MEDIA_MAX_FILES_PER_UPLOAD: count.default(20),
+    /** Images are shrunk to fit this many pixels on their longest side (never enlarged). */
+    MEDIA_IMAGE_MAX_SIZE: count.default(2560),
+    /** WebP quality, 1-100. */
+    MEDIA_IMAGE_QUALITY: count.max(100).default(80),
+    /** Longest side of image thumbnails, in pixels. */
+    MEDIA_THUMBNAIL_SIZE: count.default(400),
+
+    /** For MEDIA_DISK=s3. */
+    S3_BUCKET: optionalString,
+    /** e.g. us-east-1; `auto` for Cloudflare R2. */
+    S3_REGION: optionalString,
+    /** Only for S3-compatible stores: http://localhost:9000 (MinIO), https://<account>.r2.cloudflarestorage.com (R2). */
+    S3_ENDPOINT: optionalString,
+    S3_ACCESS_KEY_ID: optionalString,
+    S3_SECRET_ACCESS_KEY: optionalString,
+    /** true for MinIO and most self-hosted stores. */
+    S3_FORCE_PATH_STYLE: z.stringbool().default(false),
+  })
+  .superRefine((env, ctx) => {
+    if (env.MEDIA_DISK !== 's3') return;
+    for (const key of [
+      'S3_BUCKET',
+      'S3_ACCESS_KEY_ID',
+      'S3_SECRET_ACCESS_KEY',
+    ] as const) {
+      if (!env[key])
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: 'required when MEDIA_DISK=s3',
+        });
+    }
   })
   .transform((env) => ({
     ...env,
     SWAGGER_ENABLED: env.SWAGGER_ENABLED ?? env.NODE_ENV !== 'production',
+    MEDIA_PUBLIC_URL: (
+      env.MEDIA_PUBLIC_URL ?? `http://localhost:${env.PORT}/api/v1/public/media`
+    ).replace(/\/+$/, ''),
   }));
 
 export type Env = z.infer<typeof envSchema>;
