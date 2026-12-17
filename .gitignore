@@ -10,3 +10,4 @@ node_modules
 
 # Uploaded media (MEDIA_DISK=local)
 /storage
+/openapi.json

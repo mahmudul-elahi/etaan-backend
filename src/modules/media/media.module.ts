@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MulterModule } from '@nestjs/platform-express';
@@ -10,6 +11,7 @@ import { withChecksum } from './checksum-upload.js';
 import { ImageOptimizer } from './image-optimizer.service.js';
 import { MediaFilesService } from './media-files.service.js';
 import { MediaFoldersService } from './media-folders.service.js';
+import { MEDIA_QUEUE, MediaQueue } from './media-queue.js';
 import {
   FILES_PREFIX,
   IMMUTABLE,
@@ -29,6 +31,7 @@ import { VideoProcessor } from './video-processor.service.js';
 @Module({
   imports: [
     MediaStorageModule,
+    BullModule.registerQueue({ name: MEDIA_QUEUE }),
     // Uploads stream straight to the media disk; the type is detected from the bytes, never the
     // client's claim, and each file's SHA-256 is computed on the way, to spot duplicates.
     MulterModule.registerAsync({
@@ -62,8 +65,10 @@ import { VideoProcessor } from './video-processor.service.js';
     MediaFoldersService,
     ImageOptimizer,
     VideoProcessor,
+    MediaQueue,
     MediaUsageService,
   ],
-  exports: [MediaUsageService],
+  // VideoProcessor and MediaQueue are for MediaWorkerModule.
+  exports: [MediaUsageService, VideoProcessor, MediaQueue],
 })
 export class MediaModule {}

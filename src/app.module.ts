@@ -1,8 +1,22 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConditionalModule, ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuthenticationModule } from '@nestjs/authentication';
 import { AuthorizationModule } from '@nestjs/authorization';
+import { CacheModule } from '@nestjs/cache-manager';
+import { IdempotencyModule } from '@nestjs/idempotency';
+import { LocksModule } from '@nestjs/locks';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { createKeyv } from '@keyv/redis';
+import { AllExceptionsFilter } from './core/http/all-exceptions.filter.js';
+import { TransformInterceptor } from './core/http/transform.interceptor.js';
+import { QueueModule } from './core/queue/queue.module.js';
+import { RedisModule } from './core/redis/redis.module.js';
+import { redisConnection } from './core/redis/redis.service.js';
+import { RedisThrottlerStorage } from './core/redis/redis-throttler.storage.js';
+import { MailModule } from './integrations/mail/mail.module.js';
+import { HealthModule } from './modules/health/health.module.js';
+import { runsWorkers, WorkersModule } from './workers.module.js';
 import { validateEnv, type Env } from './core/config/env.validation.js';
 import { PoliciesModule } from './core/policies/policies.module.js';
 import { DatabaseModule } from './core/database/database.module.js';
@@ -26,8 +40,38 @@ import { ObserveModule } from './core/config/observe.js';
     // ---- Infrastructure ----
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     DatabaseModule,
+    RedisModule,
+    QueueModule,
     PoliciesModule,
     SmsModule,
+    MailModule,
+
+    // Read-through cache in Redis: inject CACHE_MANAGER.
+    CacheModule.registerAsync({
+      isGlobal: true,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) => {
+        const { host, port, password } = redisConnection(config);
+        const auth = password ? `:${encodeURIComponent(password)}@` : '';
+        return {
+          stores: [
+            createKeyv(`redis://${auth}${host}:${port}`, {
+              namespace: `${config.get('REDIS_KEY_PREFIX', { infer: true })}cache`,
+            }),
+          ],
+          ttl: config.get('CACHE_TTL_SECONDS', { infer: true }) * 1000,
+        };
+      },
+    }),
+    // Locks.withLock() and @OnOneInstance(), held in Redis (RedisLockStore) across every instance.
+    LocksModule.forRoot(),
+    // Idempotency-Key header on routes marked @Idempotent(): a retry gets the first result.
+    // Records live in Redis (RedisIdempotencyStore); keys are per signed-in user.
+    IdempotencyModule.forRoot({
+      scope: { http: (req: { user?: { id?: string } }) => req.user?.id },
+    }),
+    // Queue processors, unless this process is the HTTP-only API (APP_ROLE=api).
+    ConditionalModule.registerWhen(WorkersModule, runsWorkers),
     // Authentication before authorization: its global guard sets the user that policies read.
     AuthenticationModule.forRootAsync({
       inject: [ConfigService],
@@ -43,20 +87,33 @@ import { ObserveModule } from './core/config/observe.js';
       }),
     }),
     AuthorizationModule.forRoot(),
+    // Counters in Redis, so limits hold across instances and restarts.
     ThrottlerModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService<Env, true>) => [
-        {
-          ttl: 60_000,
-          limit: config.get('RATE_LIMIT_PER_MINUTE', { infer: true }),
-        },
-      ],
+      inject: [ConfigService, RedisThrottlerStorage],
+      useFactory: (
+        config: ConfigService<Env, true>,
+        storage: RedisThrottlerStorage,
+      ) => ({
+        throttlers: [
+          {
+            ttl: 60_000,
+            limit: config.get('RATE_LIMIT_PER_MINUTE', { infer: true }),
+          },
+        ],
+        storage,
+      }),
     }),
 
     // ---- Features (each one's routes use @PublicController, @UserController or @AdminController) ----
     AuthModule,
     UsersModule,
     MediaModule,
+    HealthModule,
+  ],
+  providers: [
+    // Every JSON response as { success, statusCode, data, timestamp }; errors in the same shape.
+    { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
 })
 export class AppModule {}

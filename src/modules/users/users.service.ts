@@ -2,6 +2,12 @@ import { Injectable } from '@nestjs/common';
 import type { Identifier } from '../../core/identifier/identifier.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
+import {
+  pageArgs,
+  paginated,
+  type Paginated,
+} from '../../core/pagination/pagination.js';
+import type { ListUsersQuery } from './dto/user.schemas.js';
 import { Role, type User } from './user.types.js';
 
 const publicFields = {
@@ -27,11 +33,40 @@ export class UsersService {
     return this.prisma.user.findUnique({ where: { id }, select: publicFields });
   }
 
-  findAll(): Promise<User[]> {
-    return this.prisma.user.findMany({
-      select: publicFields,
-      orderBy: { createdAt: 'desc' },
-    });
+  /** A page of users, newest first by default. */
+  async list({
+    role,
+    search,
+    sortBy,
+    sortOrder,
+    ...page
+  }: ListUsersQuery): Promise<Paginated<User>> {
+    const where: Prisma.UserWhereInput = {
+      ...(role && { role }),
+      ...(search && {
+        OR: [
+          { email: { contains: search, mode: 'insensitive' } },
+          { phone: { contains: search } },
+        ],
+      }),
+    };
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where,
+        select: publicFields,
+        // id last, so pages don't shuffle between equal values.
+        orderBy: [
+          // Email and phone are optional: users without one come last either way.
+          sortBy === 'createdAt'
+            ? { createdAt: sortOrder }
+            : { [sortBy]: { sort: sortOrder, nulls: 'last' } },
+          { id: sortOrder },
+        ],
+        ...pageArgs(page),
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+    return paginated(items, total, page);
   }
 
   /**

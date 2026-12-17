@@ -13,7 +13,6 @@ import { configureApp } from '@src/core/config/app.setup.js';
 import { PrismaService } from '@src/core/database/prisma.service.js';
 import { MediaFilesService } from '@src/modules/media/media-files.service.js';
 import { MediaUsageService } from '@src/modules/media/media-usage.service.js';
-import { VideoProcessor } from '@src/modules/media/video-processor.service.js';
 
 // ConfigModule reads the environment when app.module is imported, so set it before the imports run.
 // By default files go to a temporary folder. `MEDIA_DISK=s3 npm run test:e2e` runs against the S3 settings
@@ -71,7 +70,7 @@ describe('Media library (e2e)', () => {
   });
 
   afterAll(async () => {
-    await app.get(VideoProcessor).idle();
+    await videosDone();
     // Through the service, so the stored objects go too.
     const left = await prisma.mediaFile.findMany({
       where: { uploadedById: { in: userIds } },
@@ -90,6 +89,19 @@ describe('Media library (e2e)', () => {
     rmSync(storageRoot, { recursive: true, force: true });
   });
 
+  /** Waits until the worker has processed every video and audio file this test uploaded. */
+  const videosDone = async (timeoutMs = 60_000) => {
+    const until = Date.now() + timeoutMs;
+    while (
+      (await prisma.mediaFile.count({
+        where: { uploadedById: { in: userIds }, status: 'PROCESSING' },
+      })) > 0
+    ) {
+      if (Date.now() > until) throw new Error('Video processing timed out');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+
   const http = () => request(app.getHttpServer());
   const asAdmin = <T extends request.Test>(req: T) =>
     req.set('Authorization', `Bearer ${adminToken}`);
@@ -102,8 +114,12 @@ describe('Media library (e2e)', () => {
     const res = await asAdmin(http().post('/api/v1/admin/media/folders'))
       .send({ name, parentId })
       .expect(201);
-    folderIds.push(res.body.id);
-    return res.body as { id: string; name: string; parentId: string | null };
+    folderIds.push(res.body.data.id);
+    return res.body.data as {
+      id: string;
+      name: string;
+      parentId: string | null;
+    };
   };
 
   const upload = async (
@@ -118,7 +134,7 @@ describe('Media library (e2e)', () => {
         contentType: file.type,
       });
     const res = await req.expect(201);
-    return res.body as Record<string, any>[];
+    return res.body.data as Record<string, any>[];
   };
 
   it('is for admins only', async () => {
@@ -218,11 +234,11 @@ describe('Media library (e2e)', () => {
       thumbnailUrl: null,
     });
 
-    await app.get(VideoProcessor).idle();
+    await videosDone();
     const after = await asAdmin(
       http().get(`/api/v1/admin/media/files/${file.id}`),
     ).expect(200);
-    expect(after.body.status).toBe(hasFfmpeg ? 'FAILED' : 'READY');
+    expect(after.body.data.status).toBe(hasFfmpeg ? 'FAILED' : 'READY');
 
     const part = await http()
       .get(pathOf(file.url))
@@ -264,25 +280,29 @@ describe('Media library (e2e)', () => {
       ]);
       expect(file).toMatchObject({ kind: 'VIDEO', status: 'PROCESSING' });
 
-      await app.get(VideoProcessor).idle();
+      await videosDone();
       const res = await asAdmin(
         http().get(`/api/v1/admin/media/files/${file.id}`),
       ).expect(200);
-      expect(res.body).toMatchObject({
+      expect(res.body.data).toMatchObject({
         status: 'READY',
         width: 640,
         height: 360,
         contentType: 'video/mp4',
       });
-      expect(res.body.durationSeconds).toBeCloseTo(2, 0);
-      expect(res.body.size).toBeLessThan(bytes.length);
-      expect(res.body.url).toMatch(/-v\.mp4$/);
+      expect(res.body.data.durationSeconds).toBeCloseTo(2, 0);
+      expect(res.body.data.size).toBeLessThan(bytes.length);
+      expect(res.body.data.url).toMatch(/-v\.mp4$/);
 
-      const poster = await http().get(pathOf(res.body.posterUrl)).expect(200);
+      const poster = await http()
+        .get(pathOf(res.body.data.posterUrl))
+        .expect(200);
       expect((await sharp(poster.body).metadata()).width).toBe(640);
-      const thumb = await http().get(pathOf(res.body.thumbnailUrl)).expect(200);
+      const thumb = await http()
+        .get(pathOf(res.body.data.thumbnailUrl))
+        .expect(200);
       expect((await sharp(thumb.body).metadata()).width).toBe(200);
-      await http().get(pathOf(res.body.url)).expect(200);
+      await http().get(pathOf(res.body.data.url)).expect(200);
       // The original went once the compressed copy was in place.
       await http().get(pathOf(file.url)).expect(404);
     },
@@ -318,7 +338,7 @@ describe('Media library (e2e)', () => {
     const detail = await asAdmin(
       http().get(`/api/v1/admin/media/folders/${child.id}`),
     ).expect(200);
-    expect(detail.body.path.map((p: { name: string }) => p.name)).toEqual([
+    expect(detail.body.data.path.map((p: { name: string }) => p.name)).toEqual([
       parent.name,
       'Shoes',
     ]);
@@ -326,7 +346,7 @@ describe('Media library (e2e)', () => {
     const tree = await asAdmin(
       http().get('/api/v1/admin/media/folders/tree'),
     ).expect(200);
-    const node = tree.body.find((n: { id: string }) => n.id === parent.id);
+    const node = tree.body.data.find((n: { id: string }) => n.id === parent.id);
     expect(node).toMatchObject({
       name: parent.name,
       children: [
@@ -339,7 +359,10 @@ describe('Media library (e2e)', () => {
     )
       .send({ name: 'Sneakers', parentId: 'root' })
       .expect(200);
-    expect(renamed.body).toMatchObject({ name: 'Sneakers', parentId: null });
+    expect(renamed.body.data).toMatchObject({
+      name: 'Sneakers',
+      parentId: null,
+    });
   });
 
   it('sets alt text and caption, searches them, and sorts', async () => {
@@ -357,7 +380,7 @@ describe('Media library (e2e)', () => {
     )
       .send({ altText: `Price list ${run}`, caption: 'Winter prices' })
       .expect(200);
-    expect(updated.body).toMatchObject({
+    expect(updated.body.data).toMatchObject({
       altText: `Price list ${run}`,
       caption: 'Winter prices',
     });
@@ -367,31 +390,31 @@ describe('Media library (e2e)', () => {
         .get('/api/v1/admin/media/files')
         .query({ search: `price list ${run}` }),
     ).expect(200);
-    expect(found.body.items.map((f: { id: string }) => f.id)).toEqual([a.id]);
+    expect(found.body.data.items.map((f: { id: string }) => f.id)).toEqual([
+      a.id,
+    ]);
 
     const byName = await asAdmin(
       http()
         .get('/api/v1/admin/media/files')
-        .query({ folderId: folder.id, sort: 'name', order: 'asc' }),
+        .query({ folderId: folder.id, sortBy: 'name', sortOrder: 'asc' }),
     ).expect(200);
-    expect(byName.body.items.map((f: { name: string }) => f.name)).toEqual([
-      'a.pdf',
-      'b.pdf',
-      'c.pdf',
-    ]);
+    expect(byName.body.data.items.map((f: { name: string }) => f.name)).toEqual(
+      ['a.pdf', 'b.pdf', 'c.pdf'],
+    );
     const bySize = await asAdmin(
       http()
         .get('/api/v1/admin/media/files')
-        .query({ folderId: folder.id, sort: 'size', order: 'desc' }),
+        .query({ folderId: folder.id, sortBy: 'size', sortOrder: 'desc' }),
     ).expect(200);
-    expect(bySize.body.items[0].id).toBe(a.id);
+    expect(bySize.body.data.items[0].id).toBe(a.id);
 
     const cleared = await asAdmin(
       http().patch(`/api/v1/admin/media/files/${a.id}`),
     )
       .send({ altText: null })
       .expect(200);
-    expect(cleared.body.altText).toBeNull();
+    expect(cleared.body.data.altText).toBeNull();
     expect([b.id, c.id]).toHaveLength(2);
   });
 
@@ -417,7 +440,7 @@ describe('Media library (e2e)', () => {
     )
       .send({ ids, folderId: to.id })
       .expect(200);
-    expect(moved.body).toEqual({ moved: 3 });
+    expect(moved.body.data).toEqual({ moved: 3 });
     expect(await prisma.mediaFile.count({ where: { folderId: to.id } })).toBe(
       3,
     );
@@ -427,7 +450,7 @@ describe('Media library (e2e)', () => {
     )
       .send({ ids })
       .expect(200);
-    expect(deleted.body).toEqual({ deleted: 3 });
+    expect(deleted.body.data).toEqual({ deleted: 3 });
     await http().get(pathOf(files[0]!.url)).expect(404);
   });
 
@@ -444,7 +467,7 @@ describe('Media library (e2e)', () => {
     const detail = await asAdmin(
       http().get(`/api/v1/admin/media/files/${file.id}`),
     ).expect(200);
-    expect(detail.body).toMatchObject({
+    expect(detail.body.data).toMatchObject({
       usageCount: 1,
       usages: [
         { entityType: 'product', entityId: `p-${run}`, field: 'manual' },
@@ -463,7 +486,7 @@ describe('Media library (e2e)', () => {
     await usage.clear({ entityType: 'product', entityId: `p-${run}` });
     expect(
       (await asAdmin(http().get(`/api/v1/admin/media/files/${file.id}`))).body
-        .usageCount,
+        .data.usageCount,
     ).toBe(0);
     await usage.set({ entityType: 'product', entityId: `p-${run}` }, [file.id]);
     await asAdmin(http().delete(`/api/v1/admin/media/files/${file.id}`))
@@ -523,12 +546,12 @@ describe('Media library (e2e)', () => {
       http().get('/api/v1/admin/media/files/stats'),
     ).expect(200);
     const fileCount = await prisma.mediaFile.count();
-    expect(res.body.files).toBe(fileCount);
-    expect(res.body.byKind.IMAGE.count).toBe(
+    expect(res.body.data.files).toBe(fileCount);
+    expect(res.body.data.byKind.IMAGE.count).toBe(
       await prisma.mediaFile.count({ where: { kind: 'IMAGE' } }),
     );
-    expect(res.body.savedSize).toBe(
-      Math.max(0, res.body.totalOriginalSize - res.body.totalSize),
+    expect(res.body.data.savedSize).toBe(
+      Math.max(0, res.body.data.totalOriginalSize - res.body.data.totalSize),
     );
   });
 
@@ -540,7 +563,7 @@ describe('Media library (e2e)', () => {
         contentType: 'application/pdf',
       })
       .expect(201);
-    expect(ok.body[0].folderId).toBeNull();
+    expect(ok.body.data[0].folderId).toBeNull();
 
     // What Swagger UI sends when the field is left at its placeholder.
     const bad = await asAdmin(http().post('/api/v1/admin/media/files'))

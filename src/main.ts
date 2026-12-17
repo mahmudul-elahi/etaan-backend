@@ -7,6 +7,11 @@ import { setupSwagger } from './core/config/swagger.setup.js';
 import { ObserveInstrument } from './core/config/observe.js';
 
 async function bootstrap() {
+  if (process.env.APP_ROLE === 'worker') {
+    throw new Error(
+      'APP_ROLE=worker is for `node dist/worker.js`, not the API',
+    );
+  }
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
   });

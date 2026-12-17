@@ -34,12 +34,25 @@ const optionalString = z
   .optional()
   .transform((value) => value || undefined);
 
+/** An optional yes/no setting; an empty value counts as unset. */
+const optionalBool = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z.stringbool().optional(),
+);
+
 const envSchema = z
   .object({
     NODE_ENV: z
       .enum(['development', 'test', 'production'])
       .default('development'),
     PORT: z.coerce.number().int().positive().default(3000),
+    /**
+     * What this process runs: `all` (HTTP API and queue workers, the default), `api` (HTTP only,
+     * when workers run apart) or `worker` (set by `node dist/worker.js`; no HTTP).
+     */
+    APP_ROLE: z.enum(['all', 'api', 'worker']).default('all'),
+    /** Log one line per HTTP request (method, path, status, time, request id). */
+    REQUEST_LOGGING: z.stringbool().default(true),
     DATABASE_URL: z.string().min(1),
     /** Signs access tokens (HS256). */
     JWT_SECRET: bytes(32),
@@ -85,6 +98,25 @@ const envSchema = z
     OTP_SEND_PER_MINUTE: count.default(5),
     OTP_VERIFY_PER_MINUTE: count.default(10),
 
+    // ---- Redis: rate limits, cache, locks, idempotency keys and queues ----
+    REDIS_HOST: z.string().default('localhost'),
+    REDIS_PORT: z.coerce.number().int().positive().default(6379),
+    REDIS_PASSWORD: optionalString,
+    /** Starts every key this app writes, so several apps (or test runs) can share one Redis. */
+    REDIS_KEY_PREFIX: z.string().default('etaan:'),
+    /** Default lifetime of cached values, in seconds. */
+    CACHE_TTL_SECONDS: count.default(60),
+
+    // ---- Email (SMTP). Without SMTP_HOST, emails are printed to the log outside production. ----
+    SMTP_HOST: optionalString,
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    /** TLS from the start (port 465). Default: on for port 465, otherwise STARTTLS when offered. */
+    SMTP_SECURE: optionalBool,
+    SMTP_USER: optionalString,
+    SMTP_PASS: optionalString,
+    /** The sender, e.g. "Etaan <no-reply@etaan.com>". */
+    SMTP_FROM: z.string().default('Etaan <no-reply@etaan.local>'),
+
     // ---- Media library ----
     /** Where uploads are stored: a local folder, or an S3-compatible bucket (AWS S3, Cloudflare R2, MinIO). */
     MEDIA_DISK: z.enum(['local', 's3']).default('local'),
@@ -114,6 +146,8 @@ const envSchema = z
     MEDIA_VIDEO_MAX_HEIGHT: count.default(1080),
     /** H.264 quality: lower is better and bigger. 23 is high quality, 28 a good balance. */
     MEDIA_VIDEO_CRF: z.coerce.number().int().min(0).max(51).default(28),
+    /** Videos processed at the same time by each worker process. */
+    MEDIA_VIDEO_CONCURRENCY: count.default(1),
     FFMPEG_PATH: z.string().default('ffmpeg'),
     FFPROBE_PATH: z.string().default('ffprobe'),
 
@@ -146,6 +180,7 @@ const envSchema = z
   .transform((env) => ({
     ...env,
     SWAGGER_ENABLED: env.SWAGGER_ENABLED ?? env.NODE_ENV !== 'production',
+    SMTP_SECURE: env.SMTP_SECURE ?? env.SMTP_PORT === 465,
     MEDIA_PUBLIC_URL: (
       env.MEDIA_PUBLIC_URL ?? `http://localhost:${env.PORT}/api/v1/public/media`
     ).replace(/\/+$/, ''),

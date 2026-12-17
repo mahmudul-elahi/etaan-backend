@@ -1,0 +1,14 @@
+// The generator and the database. Models live in one file per feature next to this one;
+// Prisma reads the whole folder (prisma.config.ts: schema = prisma/schema).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../../src/generated/prisma"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}

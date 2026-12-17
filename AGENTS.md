@@ -29,7 +29,18 @@ Nest's packages are ESM only, and this project is ESM too: relative imports end 
 
 In this project, `src/main.ts` creates the app and listens on `PORT` (3000 by default), `src/app.module.ts` is the root module that imports the others, and `AppController` and `AppService` are samples. Tests live in `test/`, not beside the code: unit tests in `test/unit/` mirror the `src/` folders as `*.spec.ts`, e2e tests are `test/e2e/*.e2e-spec.ts`, and both import app code as `@src/...`; Vitest runs them (`npm test`, `npm run test:e2e`).
 
-Code is grouped by feature: `src/modules/<feature>/` holds that feature's module, services, DTOs and controllers together. `src/core/` holds what every feature shares (config, database, policies, decorators, schemas), and `src/integrations/` wraps outside services such as SMS.
+Code is grouped by feature: `src/modules/<feature>/` holds that feature's module, services, DTOs and controllers together. `src/core/` holds what every feature shares (config, database, Redis, queues, HTTP plumbing, pagination, policies, decorators, schemas), and `src/integrations/` wraps outside services such as SMS and email. The Prisma schema is split per feature in `prisma/schema/*.prisma`; seeds are `prisma/seeds/<name>.seed.ts`, called from `prisma/seed.ts`.
+
+HTTP conventions:
+
+- Successful JSON responses are wrapped by `TransformInterceptor` as `{ success, statusCode, data, timestamp }`: handlers return only the data. Files, streams and health checks skip it with `@BypassTransform()`. Errors go through `AllExceptionsFilter` as `{ success: false, statusCode, message, code?, path, requestId, timestamp }`; throw Nest exceptions (add a `code` for errors clients branch on).
+- Document only the data in `@ApiOkResponse({ standardSchema })`: the OpenAPI document adds the envelope itself.
+- Every request gets an `X-Request-Id` (`RequestContext.current()?.requestId`) and one log line.
+- Lists use `src/core/pagination/pagination.ts`: `paginationQuery()`, `sortQuery(fields, default)` and `searchQuery()` in the query schema, `pageArgs()` for Prisma, and return `paginated(items, total, page)` (`{ items, meta }`), documented with `paginatedSchema(item)`.
+
+Background work goes through BullMQ on Redis. A feature registers its queue (`BullModule.registerQueue`) and adds jobs; its processor goes in a `<feature>-worker.module.ts` imported by `src/workers.module.ts`, never in the module that adds the jobs. `APP_ROLE=all` (default) runs workers in the API process; in production the API runs with `APP_ROLE=api` and `node dist/worker.js` runs the workers. Send email with `MailService` (queued; SMTP_* settings). `RedisService`, `CACHE_MANAGER`, `Locks` and `@Idempotent()` are available everywhere. `GET /api/health` checks the database and Redis.
+
+Local services: `docker compose up -d` (Postgres on 5433, Redis on 6380, MinIO on 9010/9011).
 
 Routes are split by audience with controller decorators from `src/core/decorators/`, used instead of `@Controller()` so each route gets its area's access rule:
 

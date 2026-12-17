@@ -4,12 +4,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import {
-  Injectable,
-  Logger,
-  type OnApplicationBootstrap,
-  type OnModuleDestroy,
-} from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDisk, type StorageDisk } from '@nestjs/storage';
 import type { Env } from '../../core/config/env.validation.js';
@@ -26,19 +21,15 @@ interface Probe {
 }
 
 /**
- * Background work for uploaded videos and audio, one file at a time so encoding doesn't starve
- * the API: reads their size and length, makes a poster and thumbnail from a video frame, and
- * re-encodes videos to H.264 MP4 when that makes them smaller. Files wait as PROCESSING; on
- * startup, files left PROCESSING by a restart are picked up again.
+ * The work done for uploaded videos and audio: reads their size and length, makes a poster and
+ * thumbnail from a video frame, and re-encodes videos to H.264 MP4 when that makes them smaller.
+ * Runs in the worker (MediaVideoWorker, from the `media` queue), never on the request path.
  */
 @Injectable()
-export class VideoProcessor implements OnApplicationBootstrap, OnModuleDestroy {
+export class VideoProcessor implements OnModuleDestroy {
   private readonly logger = new Logger(VideoProcessor.name);
-  private readonly queue: string[] = [];
-  private running = false;
-  private stopping = false;
-  private current?: ChildProcess;
-  private available = false;
+  private readonly running = new Set<ChildProcess>();
+  private available?: Promise<boolean>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -47,82 +38,54 @@ export class VideoProcessor implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly config: ConfigService<Env, true>,
   ) {}
 
-  /** Whether uploads of this kind should wait for processing. */
+  /** Whether uploads of this kind wait as PROCESSING for a background job. */
   handles(kind: MediaKind): boolean {
     return (
-      this.available && (kind === MediaKind.VIDEO || kind === MediaKind.AUDIO)
+      this.config.get('MEDIA_VIDEO_PROCESSING', { infer: true }) &&
+      (kind === MediaKind.VIDEO || kind === MediaKind.AUDIO)
     );
   }
 
-  async onApplicationBootstrap() {
-    if (!this.config.get('MEDIA_VIDEO_PROCESSING', { infer: true })) return;
-    try {
-      await this.run(this.config.get('FFMPEG_PATH', { infer: true }), [
-        '-version',
-      ]);
-      await this.run(this.config.get('FFPROBE_PATH', { infer: true }), [
-        '-version',
-      ]);
-      this.available = true;
-    } catch {
-      this.logger.warn(
-        'ffmpeg/ffprobe not found: videos are stored as uploaded, without posters',
-      );
-    }
-    // Files a restart interrupted: process them now, or mark them READY when processing is off.
-    const pending = await this.prisma.mediaFile.findMany({
-      where: { status: MediaStatus.PROCESSING },
-      select: { id: true },
-    });
-    if (!this.available) {
+  onModuleDestroy() {
+    for (const child of this.running) child.kill('SIGKILL');
+  }
+
+  /** Processes one file. Without ffmpeg it is marked READY as uploaded. Throws when processing fails. */
+  async process(id: string): Promise<void> {
+    if (!(await this.ffmpegAvailable())) {
       await this.prisma.mediaFile.updateMany({
-        where: { status: MediaStatus.PROCESSING },
+        where: { id, status: MediaStatus.PROCESSING },
         data: { status: MediaStatus.READY },
       });
       return;
     }
-    for (const { id } of pending) this.enqueue(id);
+    await this.processWithFfmpeg(id);
   }
 
-  onModuleDestroy() {
-    this.stopping = true;
-    this.current?.kill('SIGKILL');
+  /** After the last attempt failed. */
+  async markFailed(id: string): Promise<void> {
+    await this.prisma.mediaFile.updateMany({
+      where: { id, status: MediaStatus.PROCESSING },
+      data: { status: MediaStatus.FAILED },
+    });
   }
 
-  enqueue(id: string) {
-    this.queue.push(id);
-    void this.drain();
+  private ffmpegAvailable(): Promise<boolean> {
+    return (this.available ??= Promise.all([
+      this.run(this.config.get('FFMPEG_PATH', { infer: true }), ['-version']),
+      this.run(this.config.get('FFPROBE_PATH', { infer: true }), ['-version']),
+    ]).then(
+      () => true,
+      () => {
+        this.logger.warn(
+          'ffmpeg/ffprobe not found: videos are stored as uploaded, without posters',
+        );
+        return false;
+      },
+    ));
   }
 
-  /** Resolves when the queue is empty; for tests. */
-  async idle(): Promise<void> {
-    while (this.running || this.queue.length > 0)
-      await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-
-  private async drain() {
-    if (this.running) return;
-    this.running = true;
-    try {
-      while (!this.stopping && this.queue.length > 0) {
-        const id = this.queue.shift()!;
-        await this.process(id).catch(async (error: unknown) => {
-          if (this.stopping) return; // Left PROCESSING: picked up again on the next start.
-          this.logger.error(`Processing media ${id} failed`, {
-            error: (error as Error).message,
-          });
-          await this.prisma.mediaFile.updateMany({
-            where: { id },
-            data: { status: MediaStatus.FAILED },
-          });
-        });
-      }
-    } finally {
-      this.running = false;
-    }
-  }
-
-  private async process(id: string) {
+  private async processWithFfmpeg(id: string) {
     const file = await this.prisma.mediaFile.findUnique({ where: { id } });
     if (!file || file.status !== MediaStatus.PROCESSING) return;
 
@@ -301,12 +264,12 @@ export class VideoProcessor implements OnApplicationBootstrap, OnModuleDestroy {
 
   private run(command: string, args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-      this.current = execFile(
+      const child = execFile(
         command,
         args,
         { maxBuffer: 16 * 1024 * 1024 },
         (error, stdout, stderr) => {
-          this.current = undefined;
+          this.running.delete(child);
           if (error)
             reject(
               new Error(
@@ -316,6 +279,7 @@ export class VideoProcessor implements OnApplicationBootstrap, OnModuleDestroy {
           else resolve(stdout);
         },
       );
+      this.running.add(child);
     });
   }
 }

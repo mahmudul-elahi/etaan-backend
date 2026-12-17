@@ -8,6 +8,7 @@ import {
   SmsDeliveryError,
   SmsSender,
 } from '@src/integrations/sms/sms-sender.js';
+import type { MailService } from '@src/integrations/mail/mail.service.js';
 import { DefaultOtpSender } from '@src/modules/auth/otp/otp-sender.js';
 
 describe('DefaultOtpSender', () => {
@@ -16,9 +17,21 @@ describe('DefaultOtpSender', () => {
     ({
       get: (key: string) => ({ NODE_ENV, OTP_TTL_SECONDS: 300 })[key],
     }) as unknown as ConfigService<Env, true>;
-  const sender = new DefaultOtpSender(sms, configFor('development'));
+  const mailFor = (configured: boolean) => ({
+    isConfigured: () => configured,
+    send: vi.fn(),
+  });
+  const mail = mailFor(true);
+  const sender = new DefaultOtpSender(
+    sms,
+    mail as unknown as MailService,
+    configFor('development'),
+  );
 
-  afterEach(() => sms.send.mockReset());
+  afterEach(() => {
+    sms.send.mockReset();
+    mail.send.mockReset();
+  });
 
   it('texts the code to Bangladeshi numbers', async () => {
     await sender.send({ type: 'phone', value: '+8801712345678' }, '123456');
@@ -44,10 +57,25 @@ describe('DefaultOtpSender', () => {
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
-  it('refuses email codes in production (no email provider yet)', async () => {
-    const prod = new DefaultOtpSender(sms, configFor('production'));
+  it('queues email codes as sensitive mail', async () => {
+    await sender.send({ type: 'email', value: 'a@b.com' }, '123456');
+    expect(mail.send).toHaveBeenCalledWith(
+      'a@b.com',
+      expect.objectContaining({ subject: expect.stringContaining('123456') }),
+      { sensitive: true },
+    );
+  });
+
+  it('refuses email codes when email is not set up', async () => {
+    const noMail = mailFor(false);
+    const prod = new DefaultOtpSender(
+      sms,
+      noMail as unknown as MailService,
+      configFor('production'),
+    );
     await expect(
       prod.send({ type: 'email', value: 'a@b.com' }, '123456'),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(noMail.send).not.toHaveBeenCalled();
   });
 });

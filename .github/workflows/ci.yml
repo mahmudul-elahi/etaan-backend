@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  NODE_ENV: test
+  DATABASE_URL: postgresql://etaan:etaan@localhost:5432/etaan_test?schema=public
+  JWT_SECRET: ci-access-secret-0123456789abcdefghijklmnop
+  OTP_SECRET: ci-otp-secret-0123456789abcdefghijklmnopqrs
+  ADMIN_IDENTIFIERS: admin@etaan.test
+  REDIS_HOST: localhost
+  REDIS_PORT: 6379
+  MEDIA_DISK: local
+  REQUEST_LOGGING: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: etaan
+          POSTGRES_PASSWORD: etaan
+          POSTGRES_DB: etaan_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U etaan"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Migrations apply cleanly and match the schema
+        run: |
+          npx prisma migrate deploy
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema --exit-code
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: etaan
+          POSTGRES_PASSWORD: etaan
+          POSTGRES_DB: etaan_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U etaan"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # The video tests run only where ffmpeg is installed.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - run: npm run db:seed
+      - run: npm run test:e2e
+      # The API contract for the dashboards' generated types: download "openapi" from the run.
+      - name: Export the OpenAPI document
+        run: |
+          npm run build
+          npm run openapi:export -- openapi.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openapi
+          path: openapi.json
+          if-no-files-found: error
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t etaan-api:ci .
+      - name: The image has the API and worker entry points
+        run: docker run --rm etaan-api:ci node -e "require('node:fs').accessSync('dist/main.js'); require('node:fs').accessSync('dist/worker.js')"

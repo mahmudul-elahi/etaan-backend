@@ -20,7 +20,9 @@ import {
   mediaKind,
   withExtension,
 } from './media-types.js';
+import { MediaQueue } from './media-queue.js';
 import { VideoProcessor } from './video-processor.service.js';
+import { pageArgs, paginated } from '../../core/pagination/pagination.js';
 
 const withUsageCount = { _count: { select: { usages: true } } } as const;
 type FileWithCount = MediaFile & { _count?: { usages: number } };
@@ -40,6 +42,7 @@ export class MediaFilesService {
     private readonly prisma: PrismaService,
     private readonly optimizer: ImageOptimizer,
     private readonly videos: VideoProcessor,
+    private readonly queue: MediaQueue,
     @InjectDisk(MEDIA_DISK) private readonly disk: StorageDisk,
     config: ConfigService<Env, true>,
   ) {
@@ -100,7 +103,7 @@ export class MediaFilesService {
       await this.disk.delete([...new Set(stored)]).catch(() => undefined);
       throw error;
     }
-    for (const id of toProcess) this.videos.enqueue(id);
+    for (const id of toProcess) await this.queue.processVideo(id);
     return results;
   }
 
@@ -109,10 +112,9 @@ export class MediaFilesService {
     kind,
     status,
     search,
-    sort,
-    order,
-    page,
-    limit,
+    sortBy,
+    sortOrder,
+    ...page
   }: ListFilesQuery) {
     const where: Prisma.MediaFileWhereInput = {
       ...(folderId !== undefined && { folderId }),
@@ -130,18 +132,16 @@ export class MediaFilesService {
         where,
         include: withUsageCount,
         // id last, so pages don't shuffle between equal values.
-        orderBy: [{ [sort]: order }, { id: order }],
-        skip: (page - 1) * limit,
-        take: limit,
+        orderBy: [{ [sortBy]: sortOrder }, { id: sortOrder }],
+        ...pageArgs(page),
       }),
       this.prisma.mediaFile.count({ where }),
     ]);
-    return {
-      items: items.map((file) => this.toResponse(file)),
+    return paginated(
+      items.map((file) => this.toResponse(file)),
       total,
       page,
-      limit,
-    };
+    );
   }
 
   /** One file, with where it's used. */

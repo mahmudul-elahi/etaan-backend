@@ -1,10 +1,23 @@
 import { z } from 'zod';
 
-/** The body Nest sends for an HttpException; used to document error responses. */
+/** The body of every error response (AllExceptionsFilter); used to document them. */
 export const errorResponseSchema = z.object({
+  success: z.literal(false),
   statusCode: z.number().int().meta({ example: 401 }),
   message: z
     .union([z.string(), z.array(z.string())])
     .meta({ example: 'Invalid or expired code' }),
-  error: z.string().optional().meta({ example: 'Unauthorized' }),
+  code: z
+    .string()
+    .optional()
+    .meta({ description: 'Machine-readable reason, on some errors' }),
+  path: z.string().meta({ example: '/api/v1/auth/otp/verify' }),
+  requestId: z
+    .string()
+    .nullable()
+    .meta({
+      description:
+        'Also in the X-Request-Id header; quote it when reporting a problem',
+    }),
+  timestamp: z.iso.datetime(),
 });

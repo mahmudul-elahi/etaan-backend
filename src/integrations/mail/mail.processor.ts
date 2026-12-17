@@ -1,0 +1,31 @@
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
+import type { Job } from 'bullmq';
+import {
+  MAIL_QUEUE,
+  MAIL_SEND_JOB,
+  type MailJobData,
+} from './mail.constants.js';
+import { MailTransportService } from './mail-transport.service.js';
+
+@Processor(MAIL_QUEUE)
+export class MailProcessor extends WorkerHost {
+  private readonly logger = new Logger(MailProcessor.name);
+
+  constructor(private readonly transport: MailTransportService) {
+    super();
+  }
+
+  async process(job: Job<MailJobData>): Promise<void> {
+    if (job.name !== MAIL_SEND_JOB)
+      throw new Error(`Unknown mail job: ${job.name}`);
+    await this.transport.send(job.data.to, job.data.mail);
+  }
+
+  @OnWorkerEvent('failed')
+  onFailed(job: Job | undefined, error: Error) {
+    this.logger.error(
+      `Mail job ${job?.id ?? '-'} failed after ${job?.attemptsMade ?? 0} attempt(s): ${error.message}`,
+    );
+  }
+}

@@ -70,7 +70,7 @@ describe('OTP sign-in (e2e)', () => {
       .post('/api/v1/auth/otp/verify')
       .send({ identifier, code: sender.codes.get(key) })
       .expect(200);
-    return res.body as {
+    return res.body.data as {
       accessToken: string;
       refreshToken: string;
       user: { id: string; role: string };
@@ -94,7 +94,7 @@ describe('OTP sign-in (e2e)', () => {
       .get('/api/v1/user/me')
       .set('Authorization', `Bearer ${first.accessToken}`)
       .expect(200);
-    expect(me.body.email).toBe(userEmail);
+    expect(me.body.data.email).toBe(userEmail);
 
     // A regular user can't reach admin routes.
     await request(app.getHttpServer())
@@ -113,11 +113,11 @@ describe('OTP sign-in (e2e)', () => {
       .expect(401);
     await request(app.getHttpServer())
       .post('/api/v1/auth/logout')
-      .send({ refreshToken: refreshed.body.refreshToken })
+      .send({ refreshToken: refreshed.body.data.refreshToken })
       .expect(204);
     await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
-      .send({ refreshToken: refreshed.body.refreshToken })
+      .send({ refreshToken: refreshed.body.data.refreshToken })
       .expect(401);
   });
 
@@ -187,10 +187,15 @@ describe('OTP sign-in (e2e)', () => {
       .get('/api/v1/user/me')
       .set('Authorization', `Bearer ${admin.accessToken}`)
       .expect(200);
-    await request(app.getHttpServer())
+    const list = await request(app.getHttpServer())
       .get('/api/v1/admin/users')
+      .query({ search: adminPhone.slice(1), limit: 5 })
       .set('Authorization', `Bearer ${admin.accessToken}`)
       .expect(200);
+    expect(list.body.data.items.map((u: { phone: string }) => u.phone)).toEqual(
+      [adminPhone],
+    );
+    expect(list.body.data.meta).toMatchObject({ total: 1, page: 1, limit: 5 });
   });
 
   it('signs in with a local Bangladeshi number, stored as +880', async () => {

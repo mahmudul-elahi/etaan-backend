@@ -10,6 +10,20 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  # Rate limits, cache, locks and queues (BullMQ). On localhost:6380, so it doesn't clash with another project's Redis.
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '6380:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
   # S3-compatible storage for media uploads (MEDIA_DISK=s3).
   # API on localhost:9010, web console on http://localhost:9011 (log in with the user and password below).
   minio:
@@ -51,3 +65,4 @@ services:
 volumes:
   pgdata:
   miniodata:
+  redisdata:

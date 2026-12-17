@@ -1,0 +1,38 @@
+// Sign-in: one-time codes and refresh tokens (src/modules/auth).
+
+/// One-time sign-in codes. Only an HMAC of the code is stored.
+model OtpCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  /// Normalized email (lowercase) or phone (E.164).
+  identifier String
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([identifier, createdAt])
+}
+
+/// Refresh tokens issued by @nestjs/authentication's TokenService (stored by SHA-256).
+model RefreshToken {
+  id              String    @id
+  familyId        String
+  userId          String    @db.Uuid
+  createdAt       DateTime
+  expiresAt       DateTime
+  familyExpiresAt DateTime
+  usedAt          DateTime?
+  claims          Json?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([familyId])
+  @@index([userId])
+  @@index([familyExpiresAt])
+}
+
+model RevokedRefreshTokenFamily {
+  familyId  String   @id
+  revokedAt DateTime @default(now())
+}

@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  paginatedSchema,
+  paginationQuery,
+  searchQuery,
+  sortQuery,
+} from '../../../core/pagination/pagination.js';
 
 const ROOT = 'root';
 
@@ -122,17 +128,9 @@ export const listFilesQuerySchema = z.object({
   }),
   kind: mediaKindSchema.optional(),
   status: mediaStatusSchema.optional(),
-  search: z
-    .string()
-    .trim()
-    .min(1)
-    .max(100)
-    .optional()
-    .meta({ description: 'Part of the file name or alt text' }),
-  sort: z.enum(['createdAt', 'name', 'size']).default('createdAt'),
-  order: z.enum(['asc', 'desc']).default('desc'),
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(30),
+  search: searchQuery('Part of the file name or alt text'),
+  ...sortQuery(['createdAt', 'name', 'size'], 'createdAt'),
+  ...paginationQuery({ defaultLimit: 30 }),
 });
 export type ListFilesQuery = z.output<typeof listFilesQuerySchema>;
 
@@ -233,12 +231,7 @@ export const fileResponseSchema = z.object({
   updatedAt: z.iso.datetime(),
 });
 
-export const filePageResponseSchema = z.object({
-  items: z.array(fileResponseSchema),
-  total: z.number().int(),
-  page: z.number().int(),
-  limit: z.number().int(),
-});
+export const filePageResponseSchema = paginatedSchema(fileResponseSchema);
 
 export const uploadResponseSchema = z.array(
   fileResponseSchema.extend({

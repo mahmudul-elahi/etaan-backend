@@ -12,16 +12,16 @@ $compose build api
 # Recreates only what changed. Migrations run as the API starts.
 $compose up -d --remove-orphans
 
-# Wait for the API to answer.
+# Wait until the API reports healthy (database and Redis answer).
 for i in $(seq 1 60); do
-  # Any HTTP answer will do (the route itself needs sign-in); 000 means nothing is listening yet.
-  code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4600/api/v1/user/me || true)
-  if [ "$code" != "000" ]; then
-    echo "Deployed $(git rev-parse --short HEAD): API is up."
+  code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4600/api/health || true)
+  if [ "$code" = "200" ]; then
+    echo "Deployed $(git rev-parse --short HEAD): API is healthy."
+    $compose ps --format '{{.Service}}: {{.Status}}'
     exit 0
   fi
   sleep 2
 done
-echo "The API did not come up. Last logs:" >&2
-$compose logs --tail=50 api >&2
+echo "The API did not become healthy. Last logs:" >&2
+$compose logs --tail=50 api worker >&2
 exit 1

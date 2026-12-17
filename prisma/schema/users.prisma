@@ -1,0 +1,20 @@
+// Accounts (src/modules/users).
+
+enum Role {
+  USER
+  ADMIN
+}
+
+/// A person who signs in with a one-time code sent to their email or phone.
+/// At least one of email / phone is set.
+model User {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String?  @unique
+  phone     String?  @unique
+  role      Role     @default(USER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  refreshTokens RefreshToken[]
+  mediaFiles    MediaFile[]
+}
