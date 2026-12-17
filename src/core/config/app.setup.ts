@@ -13,14 +13,18 @@ export const API_PREFIX = 'api';
  * Routes are served under /api/v1/...
  */
 export function configureApp(app: INestApplication): INestApplication {
+  const config = app.get<ConfigService<Env, true>>(ConfigService);
+  const trustProxy = config.get('TRUST_PROXY', { infer: true });
+  // Read the client's IP from X-Forwarded-For, but only when a trusted proxy sent it.
+  if (trustProxy)
+    app.getHttpAdapter().getInstance().set('trust proxy', trustProxy);
+
   app.setGlobalPrefix(API_PREFIX);
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
   app.useGlobalPipes(new StandardSchemaValidationPipe());
 
   // The dashboards run on their own origins; only the ones in CORS_ORIGINS may call the API from a browser.
-  const origins = app
-    .get<ConfigService<Env, true>>(ConfigService)
-    .get('CORS_ORIGINS', { infer: true });
+  const origins = config.get('CORS_ORIGINS', { infer: true });
   if (origins.length > 0) app.enableCors({ origin: origins });
   app.enableShutdownHooks();
   return app;

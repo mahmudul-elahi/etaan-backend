@@ -1,0 +1,14 @@
+node_modules
+dist
+storage
+src/generated
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.git
+.agents
+.claude
+.windsurf
+test
+coverage

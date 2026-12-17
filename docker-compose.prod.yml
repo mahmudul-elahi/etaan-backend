@@ -1,0 +1,81 @@
+# Server deployment: the API with its own Postgres and MinIO. Only the API is reachable, and only
+# from the server itself (127.0.0.1:4600), behind nginx. Settings come from .env next to this file;
+# see scripts/deploy.sh.
+name: etaan
+
+services:
+  api:
+    build: .
+    image: etaan-api:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: '3000'
+      DATABASE_URL: postgresql://etaan:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/etaan?schema=public
+      MEDIA_DISK: s3
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: etaan-media
+      S3_REGION: us-east-1
+      S3_ACCESS_KEY_ID: etaan
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+      S3_FORCE_PATH_STYLE: 'true'
+    ports:
+      - '127.0.0.1:4600:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: etaan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: etaan
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'etaan', '-d', 'etaan']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: etaan
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Creates the media bucket once MinIO is up, then exits. Safe to rerun.
+  minio-init:
+    image: curlimages/curl:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    command:
+      - sh
+      - -c
+      - >-
+        code=$$(curl -s -o /dev/null -w '%{http_code}' -X PUT
+        --aws-sigv4 'aws:amz:us-east-1:s3' --user "etaan:$$MINIO_ROOT_PASSWORD"
+        http://minio:9000/etaan-media);
+        echo "create bucket etaan-media: HTTP $$code";
+        [ "$$code" = 200 ] || [ "$$code" = 409 ]
+    restart: 'no'
+
+volumes:
+  pgdata:
+  miniodata:

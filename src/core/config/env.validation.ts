@@ -53,6 +53,12 @@ const envSchema = z
     ALPHA_SMS_SENDER_ID: optionalString,
     /** Serve Swagger UI at /docs. Defaults to on outside production. */
     SWAGGER_ENABLED: z.stringbool().optional(),
+    /**
+     * Behind a reverse proxy (nginx), which proxy addresses to trust for the client's real IP,
+     * Express-style: e.g. "loopback,uniquelocal". Empty: none (direct connections). Rate limits are per IP,
+     * so without it every visitor behind the proxy shares one limit.
+     */
+    TRUST_PROXY: optionalString,
     /** Browser origins allowed to call the API (the dashboards), comma-separated. Empty: none. */
     CORS_ORIGINS: list,
 
