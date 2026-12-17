@@ -1,13 +1,15 @@
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module.js';
-import { configureApp } from './app.setup.js';
-import type { Env } from './config/env.validation.js';
-import { setupSwagger } from './config/swagger.setup.js';
-import { ObserveInstrument } from './observe.js';
+import { configureApp } from './core/config/app.setup.js';
+import type { Env } from './core/config/env.validation.js';
+import { setupSwagger } from './core/config/swagger.setup.js';
+import { ObserveInstrument } from './core/config/observe.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { instrument: ObserveInstrument });
+  const app = await NestFactory.create(AppModule, {
+    instrument: ObserveInstrument,
+  });
   configureApp(app);
 
   const config = app.get<ConfigService<Env, true>>(ConfigService);

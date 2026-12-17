@@ -27,7 +27,18 @@ A route handler can return a web `Response`, a `ReadableStream` or an async gene
 
 Nest's packages are ESM only, and this project is ESM too: relative imports end in `.js`, `__dirname` doesn't exist (use `import.meta.dirname`), and tests run on Vitest, so mocks are `vi.fn()`, not `jest.fn()`.
 
-In this project, `src/main.ts` creates the app and listens on `PORT` (3000 by default), `src/app.module.ts` is the root module that imports the others, and `AppController` and `AppService` are samples. Unit tests sit beside the code as `*.spec.ts` and the e2e test is in `test/`; Vitest runs them (`npm test`, `npm run test:e2e`).
+In this project, `src/main.ts` creates the app and listens on `PORT` (3000 by default), `src/app.module.ts` is the root module that imports the others, and `AppController` and `AppService` are samples. Tests live in `test/`, not beside the code: unit tests in `test/unit/` mirror the `src/` folders as `*.spec.ts`, e2e tests are `test/e2e/*.e2e-spec.ts`, and both import app code as `@src/...`; Vitest runs them (`npm test`, `npm run test:e2e`).
+
+Code is grouped by feature: `src/modules/<feature>/` holds that feature's module, services, DTOs and controllers together. `src/core/` holds what every feature shares (config, database, policies, decorators, schemas), and `src/integrations/` wraps outside services such as SMS.
+
+Routes are split by audience with controller decorators from `src/core/decorators/`, used instead of `@Controller()` so each route gets its area's access rule:
+
+- `/api/v1/auth/*`: sign-in, shared by both dashboards (`AuthController`).
+- `@PublicController(path, tag)`: `/api/v1/public/*`, no sign-in.
+- `@UserController(path, tag)`: `/api/v1/user/*`, the user dashboard, any signed-in account. Act only on `@CurrentUser()`.
+- `@AdminController(path, tag)`: `/api/v1/admin/*`, the admin dashboard, admins only. Never add `@Can.Anyone()` or `@Public()` to an admin method, since that lifts the admin check.
+
+A feature can have controllers for several audiences, e.g. `users/me.controller.ts` (`/user/me`) and `users/admin-users.controller.ts` (`/admin/users`).
 
 When a task says how to test, follow it. When it says nothing, cover the behaviour you change with focused tests rather than adding broad e2e suites.
 

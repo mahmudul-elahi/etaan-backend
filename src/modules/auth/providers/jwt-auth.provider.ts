@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { AuthenticationRegistry, JwtBearerProvider, type JwtClaims } from '@nestjs/authentication';
+import {
+  AuthenticationRegistry,
+  JwtBearerProvider,
+  type JwtClaims,
+} from '@nestjs/authentication';
 import type { User } from '../../users/user.types.js';
 import { UsersService } from '../../users/users.service.js';
 

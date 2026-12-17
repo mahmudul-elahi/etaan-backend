@@ -1,16 +1,22 @@
-import { AlphaSmsSender } from './alpha-sms.sender.js';
-import { SmsDeliveryError } from './sms-sender.js';
+import { AlphaSmsSender } from '@src/integrations/sms/alpha-sms.sender.js';
+import { SmsDeliveryError } from '@src/integrations/sms/sms-sender.js';
 
 describe('AlphaSmsSender', () => {
   const fetchMock = vi.spyOn(globalThis, 'fetch');
   const sender = new AlphaSmsSender({ apiKey: 'key-123', senderId: 'ETAAN' });
   const reply = (body: unknown, status = 200) =>
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify(body), { status }),
+    );
 
   afterEach(() => fetchMock.mockReset());
 
   it('posts the form Alpha expects, with the number as 880…', async () => {
-    reply({ error: 0, msg: 'Request successfully submitted', data: { request_id: 42 } });
+    reply({
+      error: 0,
+      msg: 'Request successfully submitted',
+      data: { request_id: 42 },
+    });
     await sender.send('+8801712345678', 'Your code is 123456');
 
     const [url, init] = fetchMock.mock.calls[0];
@@ -40,9 +46,15 @@ describe('AlphaSmsSender', () => {
 
   it('throws when the gateway is unreachable or answers non-JSON', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
-    await expect(sender.send('+8801712345678', 'hi')).rejects.toBeInstanceOf(SmsDeliveryError);
+    await expect(sender.send('+8801712345678', 'hi')).rejects.toBeInstanceOf(
+      SmsDeliveryError,
+    );
 
-    fetchMock.mockResolvedValueOnce(new Response('<html>502</html>', { status: 502 }));
-    await expect(sender.send('+8801712345678', 'hi')).rejects.toBeInstanceOf(SmsDeliveryError);
+    fetchMock.mockResolvedValueOnce(
+      new Response('<html>502</html>', { status: 502 }),
+    );
+    await expect(sender.send('+8801712345678', 'hi')).rejects.toBeInstanceOf(
+      SmsDeliveryError,
+    );
   });
 });

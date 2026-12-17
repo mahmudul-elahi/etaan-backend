@@ -18,6 +18,8 @@
     "skipLibCheck": true,
     "strict": true,
     "strictPropertyInitialization": false,
-    "types": ["vitest/globals", "node"]
+    "types": ["vitest/globals", "node"],
+    // Tests import app code as @src/...; the app itself uses relative imports (dist has no alias).
+    "paths": { "@src/*": ["./src/*"] }
   }
 }

@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { TokenService } from '@nestjs/authentication';
-import type { Identifier } from '../../common/identifier/identifier.js';
+import type { Identifier } from '../../core/identifier/identifier.js';
 import { UsersService } from '../users/users.service.js';
 import { OtpService } from './otp/otp.service.js';
 
@@ -22,9 +22,9 @@ export class AuthService {
     if (!(await this.otp.verify(identifier, code))) {
       throw new UnauthorizedException('Invalid or expired code');
     }
-    const { user, created } = await this.users.findOrCreate(identifier);
+    const user = await this.users.findOrCreate(identifier);
     const tokens = await this.tokens.issue(user.id, { method: 'otp' });
-    return { ...tokens, user, isNewUser: created };
+    return { ...tokens, user };
   }
 
   refresh(refreshToken: string) {

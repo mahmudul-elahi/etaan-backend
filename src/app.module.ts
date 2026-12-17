@@ -3,13 +3,13 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthenticationModule } from '@nestjs/authentication';
 import { AuthorizationModule } from '@nestjs/authorization';
 import { ThrottlerModule } from '@nestjs/throttler';
-import { validateEnv, type Env } from './config/env.validation.js';
-import { PoliciesModule } from './common/policies/policies.module.js';
-import { DatabaseModule } from './database/database.module.js';
+import { validateEnv, type Env } from './core/config/env.validation.js';
+import { PoliciesModule } from './core/policies/policies.module.js';
+import { DatabaseModule } from './core/database/database.module.js';
 import { SmsModule } from './integrations/sms/sms.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { UsersModule } from './modules/users/users.module.js';
-import { ObserveModule } from './observe.js';
+import { ObserveModule } from './core/config/observe.js';
 
 @Module({
   imports: [
@@ -31,16 +31,30 @@ import { ObserveModule } from './observe.js';
     AuthenticationModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => ({
-        accessToken: { key: config.get('JWT_SECRET', { infer: true }), ttl: '15m' },
-        refreshToken: { ttl: '30d', absoluteTtl: '90d' },
+        accessToken: {
+          key: config.get('JWT_SECRET', { infer: true }),
+          ttl: config.get('JWT_ACCESS_TTL', { infer: true }),
+        },
+        refreshToken: {
+          ttl: config.get('JWT_REFRESH_TTL', { infer: true }),
+          absoluteTtl: config.get('JWT_SESSION_MAX_TTL', { infer: true }),
+        },
       }),
     }),
     AuthorizationModule.forRoot(),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 60 }]),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) => [
+        {
+          ttl: 60_000,
+          limit: config.get('RATE_LIMIT_PER_MINUTE', { infer: true }),
+        },
+      ],
+    }),
 
-    // ---- Features ----
-    UsersModule,
+    // ---- Features (each one's routes use @PublicController, @UserController or @AdminController) ----
     AuthModule,
+    UsersModule,
   ],
 })
 export class AppModule {}

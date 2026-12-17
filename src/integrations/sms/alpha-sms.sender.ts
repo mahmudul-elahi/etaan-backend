@@ -34,7 +34,10 @@ export class AlphaSmsSender extends SmsSender {
 
   constructor(private readonly options: AlphaSmsOptions) {
     super();
-    this.baseUrl = (options.baseUrl ?? 'https://api.sms.net.bd').replace(/\/$/, '');
+    this.baseUrl = (options.baseUrl ?? 'https://api.sms.net.bd').replace(
+      /\/$/,
+      '',
+    );
     this.timeoutMs = options.timeoutMs ?? 10_000;
   }
 
@@ -54,7 +57,9 @@ export class AlphaSmsSender extends SmsSender {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
-      throw new SmsDeliveryError(`Alpha SMS unreachable: ${(error as Error).message}`);
+      throw new SmsDeliveryError(
+        `Alpha SMS unreachable: ${(error as Error).message}`,
+      );
     }
 
     const result = (await response.json().catch(() => null)) as {
@@ -66,7 +71,8 @@ export class AlphaSmsSender extends SmsSender {
     // The docs show `error` as a number; some of their samples compare it as a string.
     if (!result || String(result.error) !== '0') {
       const code = result?.error ?? response.status;
-      const reason = ERRORS[String(code)] ?? result?.msg ?? `HTTP ${response.status}`;
+      const reason =
+        ERRORS[String(code)] ?? result?.msg ?? `HTTP ${response.status}`;
       throw new SmsDeliveryError(`Alpha SMS error ${code}: ${reason}`, code);
     }
     this.logger.log('SMS submitted', { requestId: result.data?.request_id });
