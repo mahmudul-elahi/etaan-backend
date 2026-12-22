@@ -10,6 +10,8 @@ import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from './request-context.js';
 import { hideSecrets } from './request-logger.middleware.js';
+import { STORE_PATH } from '../store-api/store-controller.decorator.js';
+import { storeErrorBody } from '../store-api/store-error-body.js';
 
 /** Every error response: `{ success: false, statusCode, message, code?, path, requestId, timestamp }`. */
 export interface ErrorEnvelope {
@@ -24,7 +26,8 @@ export interface ErrorEnvelope {
 }
 
 /**
- * Turns every error into the same envelope. HttpExceptions keep their status and message;
+ * Turns every error into the same envelope (the storefront API has its own, see
+ * store-api/store-error-body.ts). HttpExceptions keep their status and message;
  * well-known Prisma errors become 404 / 409 / 400; anything else is a 500 whose details go
  * to the log, never to the client.
  */
@@ -42,6 +45,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let message: string | string[] = 'Internal server error';
     let code: string | undefined;
     let extra: Record<string, unknown> = {};
+    let retryAfter: unknown;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -60,6 +64,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
           (bodyMessage as string | string[] | undefined) ??
           (error as string | undefined) ??
           exception.message;
+        retryAfter = rest.retryAfter;
         if (typeof bodyCode === 'string') {
           code = bodyCode;
           // Fields an error with a code adds for the client.
@@ -84,6 +89,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     if (response.headersSent) return;
+    if (request.originalUrl.startsWith(`${STORE_PATH}/`)) {
+      if (typeof retryAfter === 'number')
+        response.setHeader('Retry-After', String(retryAfter));
+      response
+        .status(status)
+        .json(storeErrorBody({ status, message, code, extra, requestId }));
+      return;
+    }
     const payload: ErrorEnvelope = {
       ...extra,
       success: false,

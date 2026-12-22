@@ -15,7 +15,7 @@ describe('validateEnv', () => {
       JWT_ACCESS_TTL: '15m',
       JWT_REFRESH_TTL: '30d',
       JWT_SESSION_MAX_TTL: '90d',
-      OTP_TTL_SECONDS: 300,
+      OTP_TTL_SECONDS: 600,
       OTP_MAX_ATTEMPTS: 5,
       OTP_RESEND_COOLDOWN_SECONDS: 60,
       OTP_MAX_PER_HOUR: 5,

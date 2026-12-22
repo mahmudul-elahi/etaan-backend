@@ -1,0 +1,167 @@
+// Orders (src/modules/orders). An order is a snapshot: nothing here changes when a product does.
+
+/// Where the parcel is. The steps between them are in orders/order-moves.ts.
+enum DeliveryStatus {
+  placed
+  confirmed
+  packed
+  shipped
+  delivered
+  delivery_failed
+  returned
+  cancelled
+}
+
+/// Where the money is. Apart from the parcel: a courier pays the shop days after the delivery.
+enum MoneyStatus {
+  due
+  collected
+  settled
+  nothing_due
+}
+
+enum Courier {
+  pathao
+  steadfast
+  redx
+  paperfly
+  other
+}
+
+model Order {
+  id             String         @id
+  /// "ET-" and 8 random digits, so nobody can count the shop's orders.
+  number         String         @unique
+  /// One checkout makes at most one order.
+  checkoutId     String?        @unique
+  userId         String?        @db.Uuid
+  /// SHA-256 of x-cart-session: the device that ordered may see the order.
+  sessionHash    String?
+  status         DeliveryStatus @default(placed)
+  money          MoneyStatus    @default(due)
+  paymentMethod  PaymentMethod
+  placedAt       DateTime       @default(now())
+  name           String
+  phone          String
+  email          String?
+  divisionCode   String
+  districtCode   String
+  area           String
+  street         String
+  note           String
+  zone           String
+  zoneName       String
+  etaMin         Int
+  etaMax         Int
+  /// Poisha.
+  subtotal       Int
+  deliveryFee    Int
+  total          Int
+  courier        Courier?
+  trackingNumber String?
+  trackingUrl    String?
+  cancelReason   String?
+  /// Raised by every change staff make (not by notes), so none overwrites another.
+  version        Int            @default(1)
+
+  checkout Checkout?      @relation(fields: [checkoutId], references: [id], onDelete: SetNull)
+  user     User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  lines    OrderLine[]
+  events   OrderEvent[]
+  notes    OrderNote[]
+  messages OrderMessage[]
+
+  @@index([placedAt])
+  @@index([status, placedAt])
+  @@index([money, placedAt])
+  @@index([userId, placedAt])
+  @@index([phone, placedAt])
+  @@index([sessionHash])
+}
+
+model OrderLine {
+  orderId    String
+  position   Int
+  productId  String
+  slug       String
+  name       String
+  colour     String
+  colourName String
+  size       String
+  qty        Int
+  unitPrice  Int
+  /// The photo, as in ProductPhoto.
+  mediaId    String?
+  src        String?
+  alt        String
+  width      Int
+  height     Int
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@id([orderId, position])
+  @@index([productId])
+}
+
+/// Every step of the parcel so far.
+model OrderEvent {
+  id      Int            @id @default(autoincrement())
+  orderId String
+  status  DeliveryStatus
+  at      DateTime       @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+/// What staff write about an order; customers never see it.
+model OrderNote {
+  id      String   @id
+  orderId String
+  at      DateTime @default(now())
+  /// Copied in, so notes stay readable after a staff member leaves.
+  author  String
+  text    String
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+enum MessageChannel {
+  sms
+  email
+}
+
+enum MessageStatus {
+  /// Waiting to be sent, or to be tried again.
+  pending
+  /// Handed to the gateway, no answer yet. Never sent again from here: it may have arrived.
+  sending
+  sent
+  /// Given up on; `error` says why.
+  failed
+}
+
+/// An SMS or email about an order. Saved together with the change it is about and sent afterwards,
+/// so a message that fails never undoes an order and none is forgotten.
+model OrderMessage {
+  id        String         @id @default(uuid()) @db.Uuid
+  orderId   String
+  channel   MessageChannel
+  recipient String
+  /// Empty for an SMS.
+  subject   String         @default("")
+  text      String
+  html      String         @default("")
+  status    MessageStatus  @default(pending)
+  error     String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([status, updatedAt])
+}

@@ -14,6 +14,10 @@ local count = redis.call('INCR', KEYS[1])
 if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return count`;
 
+const DECREMENT_SCRIPT = `
+if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('DECR', KEYS[1]) end
+return 0`;
+
 /** How to reach Redis, for ioredis and BullMQ. */
 export const redisConnection = (config: ConfigService<Env, true>) => ({
   host: config.get('REDIS_HOST', { infer: true }),
@@ -87,6 +91,11 @@ export class RedisService implements OnModuleDestroy {
   /** Increments a counter, starting its lifetime on the first increment. */
   async increment(key: string, ttlMs: number): Promise<number> {
     return (await this.client.eval(INCREMENT_SCRIPT, 1, key, ttlMs)) as number;
+  }
+
+  /** Takes back one increment. A counter that ended meanwhile stays gone. */
+  async decrement(key: string): Promise<number> {
+    return (await this.client.eval(DECREMENT_SCRIPT, 1, key)) as number;
   }
 
   async del(...keys: string[]): Promise<void> {

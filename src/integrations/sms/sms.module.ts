@@ -1,19 +1,25 @@
 import { Global, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../../core/config/env.validation.js';
+import { RedisService } from '../../core/redis/redis.service.js';
+import { MailService } from '../mail/mail.service.js';
 import { AlphaSmsSender } from './alpha-sms.sender.js';
 import { ConsoleSmsSender } from './console-sms.sender.js';
+import { SmsBudget } from './sms-budget.js';
 import { SmsSender } from './sms-sender.js';
+
+/** The gateway itself, without the daily budget. Features inject `SmsSender`. */
+export const SMS_GATEWAY = Symbol('SMS_GATEWAY');
 
 /**
  * Provides `SmsSender`: Alpha SMS when ALPHA_SMS_API_KEY is set, otherwise (outside
- * production only) a sender that just logs the message.
+ * production only) a sender that just logs the message. Both within the daily budget.
  */
 @Global()
 @Module({
   providers: [
     {
-      provide: SmsSender,
+      provide: SMS_GATEWAY,
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>): SmsSender => {
         const apiKey = config.get('ALPHA_SMS_API_KEY', { infer: true });
@@ -32,6 +38,16 @@ import { SmsSender } from './sms-sender.js';
         );
         return new ConsoleSmsSender();
       },
+    },
+    {
+      provide: SmsSender,
+      inject: [SMS_GATEWAY, RedisService, MailService, ConfigService],
+      useFactory: (
+        gateway: SmsSender,
+        redis: RedisService,
+        mail: MailService,
+        config: ConfigService<Env, true>,
+      ) => new SmsBudget(gateway, redis, mail, config),
     },
   ],
   exports: [SmsSender],

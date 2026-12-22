@@ -24,6 +24,16 @@ import { SmsModule } from './integrations/sms/sms.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { MediaModule } from './modules/media/media.module.js';
 import { UsersModule } from './modules/users/users.module.js';
+import { CartModule } from './modules/cart/cart.module.js';
+import { CatalogAdminModule } from './modules/catalog-admin/catalog-admin.module.js';
+import { CatalogModule } from './modules/catalog/catalog.module.js';
+import { CheckoutModule } from './modules/checkout/checkout.module.js';
+import { ContentModule } from './modules/content/content.module.js';
+import { OrdersModule } from './modules/orders/orders.module.js';
+import { OverviewModule } from './modules/overview/overview.module.js';
+import { staffMfaOptions } from './modules/staff/mfa-options.js';
+import { StaffModule } from './modules/staff/staff.module.js';
+import { StoreAuthModule } from './modules/store-auth/store-auth.module.js';
 import { ObserveModule } from './core/config/observe.js';
 
 @Module({
@@ -84,6 +94,8 @@ import { ObserveModule } from './core/config/observe.js';
           ttl: config.get('JWT_REFRESH_TTL', { infer: true }),
           absoluteTtl: config.get('JWT_SESSION_MAX_TTL', { infer: true }),
         },
+        // Staff authenticator codes; the store is PrismaMfaStore (StaffModule).
+        mfa: staffMfaOptions(config.get('OTP_SECRET', { infer: true })),
       }),
     }),
     AuthorizationModule.forRoot(),
@@ -109,6 +121,17 @@ import { ObserveModule } from './core/config/observe.js';
     UsersModule,
     MediaModule,
     HealthModule,
+
+    // ---- Storefront API: /api/store, in the storefront's own contract (@StoreController) ----
+    StoreAuthModule,
+    CatalogModule,
+    ContentModule,
+    CartModule,
+    CheckoutModule,
+    OrdersModule,
+    StaffModule,
+    CatalogAdminModule,
+    OverviewModule,
   ],
   providers: [
     // Every JSON response as { success, statusCode, data, timestamp }; errors in the same shape.

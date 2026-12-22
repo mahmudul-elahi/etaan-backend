@@ -1,0 +1,228 @@
+// The shop's catalogue (src/modules/catalog). Money is a whole number of poisha.
+// `npm run db:seed` fills the lists (colours, sizes, …), the category tree and the size guides.
+
+/// audience (Men) → group (Topwear) → category (Shirts); collection = a rule (New in, Sale).
+enum CategoryKind {
+  audience
+  group
+  category
+  collection
+}
+
+enum CollectionRule {
+  new
+  best_sellers
+  sale
+}
+
+/// Keyed by its web path ("men/shirts"). A new path carries over to products (ON UPDATE CASCADE).
+model Category {
+  path           String          @id
+  kind           CategoryKind
+  name           String
+  description    String          @default("")
+  seoTitle       String?
+  seoDescription String?
+  parentPath     String?
+  /// Which products a collection shows.
+  rule           CollectionRule?
+  /// Left out of the menu.
+  hidden         Boolean         @default(false)
+  /// Which sizes its products come in (SizeSet). Null: products can't live here.
+  sizeSet        String?
+  /// For an age group: the sizes its products come in, whatever category they are in (Baby).
+  ageSizeSet     String?
+  /// Order over the whole tree.
+  position       Int
+  version        Int             @default(1)
+  /// Earlier paths, which redirect here.
+  formerPaths    String[]        @default([])
+
+  parent           Category?  @relation("CategoryTree", fields: [parentPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
+  children         Category[] @relation("CategoryTree")
+  products         Product[]  @relation("MainCategory")
+  ageGroupProducts Product[]  @relation("AgeGroup")
+
+  @@index([parentPath])
+}
+
+enum ProductStatus {
+  draft
+  active
+  archived
+}
+
+model Product {
+  id                String        @id
+  /// Catalogue order; breaks ties when sorting.
+  seq               Int           @unique @default(autoincrement())
+  slug              String        @unique
+  /// Earlier public addresses, which redirect here.
+  formerSlugs       String[]      @default([])
+  name              String
+  description       String
+  details           String[]      @default([])
+  care              String[]      @default([])
+  categoryPath      String
+  /// Juniors only: Boys, Girls or Baby.
+  ageGroupPath      String?
+  productType       String
+  fit               String?
+  season            String?
+  status            ProductStatus @default(draft)
+  colours           String[]
+  sizeSet           String
+  sizes             String[]
+  price             Int
+  compareAtPrice    Int?
+  lowStockThreshold Int           @default(5)
+  modelSize         String?
+  modelHeightCm     Int?
+  seoTitle          String?
+  seoDescription    String?
+  /// Lower sells better.
+  salesRank         Int           @default(999)
+  /// It has been live at some point, so its address may be linked to.
+  everPublished     Boolean       @default(false)
+  version           Int           @default(1)
+  createdAt         DateTime      @default(now())
+  publishedAt       DateTime      @default(now())
+  /// Set by the editor's saves only: stock changes don't touch it.
+  updatedAt         DateTime      @default(now())
+
+  category   Category        @relation("MainCategory", fields: [categoryPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
+  ageGroup   Category?       @relation("AgeGroup", fields: [ageGroupPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
+  skus       ProductSku[]
+  photos     ProductPhoto[]
+  flashSales FlashSaleItem[]
+  cartLines  CartLine[]
+
+  @@index([categoryPath])
+  @@index([ageGroupPath])
+}
+
+/// Stock of one colour and size.
+model ProductSku {
+  productId String
+  colour    String
+  size      String
+  qty       Int    @default(0)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([productId, colour, size])
+}
+
+model ProductPhoto {
+  id        String  @id @default(uuid()) @db.Uuid
+  productId String
+  position  Int
+  colour    String
+  alt       String
+  /// "med_<file id>" for an upload, "seed_…" for a demo picture the storefront ships.
+  mediaId   String
+  /// Address of a demo picture; null for uploads.
+  src       String?
+  width     Int
+  height    Int
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, position])
+}
+
+model FlashSale {
+  id       String   @id
+  title    String
+  /// Where "Shop the sale" goes.
+  href     String   @default("/c/sale")
+  startsAt DateTime
+  endsAt   DateTime
+
+  items FlashSaleItem[]
+
+  @@index([endsAt])
+}
+
+model FlashSaleItem {
+  flashSaleId String
+  productId   String
+  price       Int
+
+  flashSale FlashSale @relation(fields: [flashSaleId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([flashSaleId, productId])
+  @@index([productId])
+}
+
+/// One row. Every catalogue write raises the revision in its transaction (which also makes writes
+/// take turns); a server whose copy has an older revision reads the catalogue again. Checkouts lock
+/// the row too, so two of them never hold or buy the same last piece.
+model CatalogState {
+  id       Int @id @default(1)
+  revision Int @default(0)
+}
+
+// The choices products are made of, in the order the shop lists them. Products store the code (or
+// the size set's id), so a row that products use must not be deleted or get another code.
+
+model Colour {
+  code     String @id
+  name     String
+  /// "#1F2A44"
+  swatch   String
+  position Int
+}
+
+model Fit {
+  code     String @id
+  name     String
+  position Int
+}
+
+model Season {
+  code     String @id
+  name     String
+  position Int
+}
+
+model ProductType {
+  code     String  @id
+  name     String
+  /// Trousers and the like: they get the size guide for bottoms.
+  bottoms  Boolean @default(false)
+  position Int
+}
+
+/// The sizes a kind of garment comes in, smallest first.
+model SizeSet {
+  id       String   @id
+  sizes    String[]
+  position Int
+
+  guides SizeGuide[]
+}
+
+enum GarmentDiagram {
+  top
+  bottom
+}
+
+/// Garment measurements in centimetres, laid flat.
+model SizeGuide {
+  id           String         @id
+  sizeSetId    String
+  title        String
+  /// Which drawing the storefront shows.
+  diagram      GarmentDiagram
+  /// [{ point, label, howTo }]
+  measurements Json
+  /// [{ code, cm }]: one number per measurement.
+  sizes        Json
+  position     Int
+
+  sizeSet SizeSet @relation(fields: [sizeSetId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([sizeSetId])
+}

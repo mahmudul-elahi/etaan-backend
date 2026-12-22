@@ -1,0 +1,69 @@
+// Staff of the admin console and what they did (src/modules/staff). Separate from customers (User).
+
+enum StaffRole {
+  owner
+  admin
+  catalogManager
+  orderManager
+  support
+  contentEditor
+  viewer
+}
+
+enum StaffTheme {
+  light
+  dark
+  system
+}
+
+/// A staff member. Signs in with email + password, then a code from an authenticator app
+/// (MfaAuthenticator, keyed by this id).
+model Staff {
+  id           String      @id @default(uuid())
+  name         String
+  /// Lowercase.
+  email        String      @unique
+  role         StaffRole
+  /// From @nestjs/authentication's PasswordHasher: $scrypt$ln=…,r=…,p=…$<salt>$<hash>
+  passwordHash String
+  theme        StaffTheme?
+  disabledAt   DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  sessions AuthSession[]
+}
+
+enum AuditAction {
+  created
+  updated
+  deleted
+  changedStatus
+  changedStock
+  addedNote
+  /// An order step that isn't allowed; staff see it was tried.
+  refusedStatus
+  signedIn
+  signedOut
+}
+
+/// The audit log. The actor is copied in, so entries stay readable after a staff member leaves.
+model AuditEntry {
+  id          String      @id @default(uuid()) @db.Uuid
+  at          DateTime    @default(now())
+  actorId     String
+  actorName   String
+  actorRole   StaffRole
+  action      AuditAction
+  entityType  String
+  entityId    String
+  entityLabel String
+  /// [{ field, before, after }]. Never secrets.
+  changes     Json        @default("[]")
+  ip          String?
+  userAgent   String?
+
+  @@index([at])
+  @@index([entityType, entityId, at])
+  @@index([actorId, at])
+}

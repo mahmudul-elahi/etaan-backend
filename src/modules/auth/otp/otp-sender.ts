@@ -5,12 +5,12 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { html } from '@nestjs/mail';
 import {
   DEFAULT_COUNTRY_CODE,
   type Identifier,
 } from '../../../core/identifier/identifier.js';
 import type { Env } from '../../../core/config/env.validation.js';
-import { escapeHtml } from '../../../integrations/mail/escape-html.js';
 import type { RenderedMail } from '../../../integrations/mail/mail.constants.js';
 import { MailService } from '../../../integrations/mail/mail.service.js';
 import { SmsSender } from '../../../integrations/sms/sms-sender.js';
@@ -28,7 +28,11 @@ export const otpEmail = (code: string, ttlSeconds: number): RenderedMail => {
   return {
     subject: `${code} is your Etaan sign-in code`,
     text: `Your Etaan sign-in code is ${code}. It expires in ${minutes} minutes. Do not share it with anyone. If you didn't ask for it, ignore this email.`,
-    html: `<p>Your Etaan sign-in code is</p><p style="font-size:28px;font-weight:bold;letter-spacing:4px">${escapeHtml(code)}</p><p>It expires in ${minutes} minutes. Do not share it with anyone.</p><p style="color:#666">If you didn't ask for it, ignore this email.</p>`,
+    html: html`<p>Your Etaan sign-in code is</p>
+      <p style="font-size:28px;font-weight:bold;letter-spacing:4px">${code}</p>
+      <p>It expires in ${minutes} minutes. Do not share it with anyone.</p>
+      <p style="color:#666">If you didn't ask for it, ignore this email.</p>`
+      .value,
   };
 };
 

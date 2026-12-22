@@ -29,7 +29,7 @@ Nest's packages are ESM only, and this project is ESM too: relative imports end 
 
 In this project, `src/main.ts` creates the app and listens on `PORT` (3000 by default), `src/app.module.ts` is the root module that imports the others, and `AppController` and `AppService` are samples. Tests live in `test/`, not beside the code: unit tests in `test/unit/` mirror the `src/` folders as `*.spec.ts`, e2e tests are `test/e2e/*.e2e-spec.ts`, and both import app code as `@src/...`; Vitest runs them (`npm test`, `npm run test:e2e`).
 
-Code is grouped by feature: `src/modules/<feature>/` holds that feature's module, services, DTOs and controllers together. `src/core/` holds what every feature shares (config, database, Redis, queues, HTTP plumbing, pagination, policies, decorators, schemas), and `src/integrations/` wraps outside services such as SMS and email. The Prisma schema is split per feature in `prisma/schema/*.prisma`; seeds are `prisma/seeds/<name>.seed.ts`, called from `prisma/seed.ts`.
+Code is grouped by feature: `src/modules/<feature>/` holds that feature's module, services, DTOs and controllers together. `src/core/` holds what every feature shares (config, database, Redis, queues, HTTP plumbing, pagination, policies, decorators, schemas), and `src/integrations/` wraps outside services such as SMS and email. The Prisma schema is split per feature in `prisma/schema/*.prisma`; seeds are `prisma/seeds/<name>.seed.ts`, called from `prisma/seed.ts`. Shop data (colours, sizes, categories, content, fees) belongs in the database and its seeders, never in `src/`.
 
 HTTP conventions:
 
@@ -38,7 +38,7 @@ HTTP conventions:
 - Every request gets an `X-Request-Id` (`RequestContext.current()?.requestId`) and one log line.
 - Lists use `src/core/pagination/pagination.ts`: `paginationQuery()`, `sortQuery(fields, default)` and `searchQuery()` in the query schema, `pageArgs()` for Prisma, and return `paginated(items, total, page)` (`{ items, meta }`), documented with `paginatedSchema(item)`.
 
-Background work goes through BullMQ on Redis. A feature registers its queue (`BullModule.registerQueue`) and adds jobs; its processor goes in a `<feature>-worker.module.ts` imported by `src/workers.module.ts`, never in the module that adds the jobs. `APP_ROLE=all` (default) runs workers in the API process; in production the API runs with `APP_ROLE=api` and `node dist/worker.js` runs the workers. Send email with `MailService` (queued; SMTP_* settings). `RedisService`, `CACHE_MANAGER`, `Locks` and `@Idempotent()` are available everywhere. `GET /api/health` checks the database and Redis.
+Background work goes through BullMQ on Redis. A feature registers its queue (`BullModule.registerQueue`) and adds jobs; its processor goes in a `<feature>-worker.module.ts` imported by `src/workers.module.ts`, never in the module that adds the jobs. `APP_ROLE=all` (default) runs workers in the API process; in production the API runs with `APP_ROLE=api` and `node dist/worker.js` runs the workers. Send email with `MailService` (queued; SMTP_* settings) and SMS with `SmsSender` (within SMS_PER_DAY). What a customer is told about an order is saved with the change (`OrderMessagesService.writeNews`) and sent after the commit (`send`). Scheduled tasks are in `src/modules/upkeep/`; e2e tests turn them off (`UPKEEP_ENABLED`), since they share the dev database. `RedisService`, `CACHE_MANAGER`, `Locks` and `@Idempotent()` are available everywhere. `GET /api/health` checks the database and Redis.
 
 Local services: `docker compose up -d` (Postgres on 5433, Redis on 6380, MinIO on 9010/9011).
 
@@ -48,6 +48,7 @@ Routes are split by audience with controller decorators from `src/core/decorator
 - `@PublicController(path, tag)`: `/api/v1/public/*`, no sign-in.
 - `@UserController(path, tag)`: `/api/v1/user/*`, the user dashboard, any signed-in account. Act only on `@CurrentUser()`.
 - `@AdminController(path, tag)`: `/api/v1/admin/*`, the admin dashboard, admins only. Never add `@Can.Anyone()` or `@Public()` to an admin method, since that lifts the admin check.
+- `@StoreController(path, tag)`: `/api/store/*`, the storefront's server (`etaan-frontend`). It has its own envelope (`{ data, meta? }`), errors (`StoreError`) and input pipe (`StoreInput`), all in `src/core/store-api/`. Customers sign in with `CustomerGuard`, staff with `@StaffCan(permission)`. The storefront's code is the contract, so check its `src/services` and `src/mocks` before changing an answer. Every catalogue write goes through `CatalogStore`, which raises the catalogue's revision so all servers reload it. Whatever sells, holds or returns stock runs in `CatalogStore.exclusive` (one at a time; read through its `tx` only) and calls `markChanged(tx)` when stock changed. Bag, checkout and order routes take whoever is there, signed in or not: `ShopperGuard` with `@CurrentShopper()`.
 
 A feature can have controllers for several audiences, e.g. `users/me.controller.ts` (`/user/me`) and `users/admin-users.controller.ts` (`/admin/users`).
 

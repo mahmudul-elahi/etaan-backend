@@ -1,0 +1,44 @@
+// Storefront content and newsletter (src/modules/content).
+
+/// A text page: about, shipping, returns-policy, privacy, terms, contact, faq.
+model ContentPage {
+  slug        String   @id
+  title       String
+  description String
+  /// heading, paragraph and list blocks, never HTML; each with an anchorId.
+  blocks      Json
+  faq         Json?
+  updatedAt   DateTime @default(now())
+}
+
+/// The search title and description staff gave a page (home, a text page, the size guide). No row:
+/// nobody changed it. Empty text: the page's own.
+model PageSeo {
+  id          String   @id
+  title       String
+  description String
+  version     Int
+  updatedAt   DateTime @default(now())
+}
+
+/// A piece of storefront content or a shop rule: home, landing, menu, announcement, delivery or
+/// checkout. Its shape is in content/content.schemas.ts; `npm run db:seed` adds the first version of
+/// each.
+model SiteSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+enum NewsletterStatus {
+  /// Asked for, not confirmed by the owner of the address yet: don't mail offers.
+  pending
+  confirmed
+  unsubscribed
+}
+
+model NewsletterSubscriber {
+  email     String           @id
+  status    NewsletterStatus @default(pending)
+  createdAt DateTime         @default(now())
+}

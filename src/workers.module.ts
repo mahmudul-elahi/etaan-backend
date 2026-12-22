@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { MailWorkerModule } from './integrations/mail/mail-worker.module.js';
 import { MediaWorkerModule } from './modules/media/media-worker.module.js';
+import { OrdersWorkerModule } from './modules/orders/orders-worker.module.js';
+import { StorefrontCacheWorkerModule } from './modules/storefront-cache/storefront-cache-worker.module.js';
+import { UpkeepWorkerModule } from './modules/upkeep/upkeep-worker.module.js';
 
 /**
  * Every queue processor, so they can run apart from the HTTP API. AppModule loads this unless
@@ -8,7 +11,13 @@ import { MediaWorkerModule } from './modules/media/media-worker.module.js';
  * `<feature>-worker.module.ts` imported here, never in the module that adds the jobs.
  */
 @Module({
-  imports: [MailWorkerModule, MediaWorkerModule],
+  imports: [
+    MailWorkerModule,
+    MediaWorkerModule,
+    OrdersWorkerModule,
+    StorefrontCacheWorkerModule,
+    UpkeepWorkerModule,
+  ],
 })
 export class WorkersModule {}
 

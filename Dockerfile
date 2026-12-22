@@ -20,6 +20,8 @@ COPY --chown=node:node --from=build /app/node_modules ./node_modules
 COPY --chown=node:node --from=build /app/dist ./dist
 COPY --chown=node:node package.json prisma.config.ts ./
 COPY --chown=node:node prisma ./prisma
+# The seeder is TypeScript and uses the app's code: `npx prisma db seed`.
+COPY --chown=node:node --from=build /app/src ./src
 USER node
 EXPOSE 3000
 # Apply pending migrations, then start. A failed migration stops the start, so the old container keeps serving.

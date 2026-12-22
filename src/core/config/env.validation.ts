@@ -51,6 +51,11 @@ const envSchema = z
      * when workers run apart) or `worker` (set by `node dist/worker.js`; no HTTP).
      */
     APP_ROLE: z.enum(['all', 'api', 'worker']).default('all'),
+    /**
+     * Run the scheduled tasks (cache refresh when a sale starts, forgotten messages, cleaning up)
+     * where workers run. The e2e tests turn them off: they share the dev database.
+     */
+    UPKEEP_ENABLED: z.stringbool().default(true),
     /** Log one line per HTTP request (method, path, status, time, request id). */
     REQUEST_LOGGING: z.stringbool().default(true),
     DATABASE_URL: z.string().min(1),
@@ -85,13 +90,35 @@ const envSchema = z
 
     // ---- One-time codes ----
     /** How long a code works. */
-    OTP_TTL_SECONDS: count.default(300),
+    OTP_TTL_SECONDS: count.default(600),
     /** Wrong guesses allowed per code. */
     OTP_MAX_ATTEMPTS: count.default(5),
     /** Wait between two codes for the same email / phone. */
     OTP_RESEND_COOLDOWN_SECONDS: count.default(60),
     /** Codes per email / phone per hour (caps SMS cost). */
     OTP_MAX_PER_HOUR: count.default(5),
+    /**
+     * SMS per day over all customers: codes and order messages together. The storefront's server
+     * makes every request, so limits per IP can't stop someone from running up the SMS bill; this does.
+     */
+    SMS_PER_DAY: count.default(1000),
+    /** Codes the storefront may send by email per day, over all customers. */
+    OTP_EMAIL_PER_DAY: count.default(5000),
+
+    // ---- Storefront ----
+    /** The storefront's address, e.g. https://etaan.com. With REVALIDATE_SECRET: catalogue changes refresh its cache. */
+    STOREFRONT_URL: optionalString,
+    /** Signs the cache refresh calls; the storefront has the same value. */
+    REVALIDATE_SECRET: optionalString,
+    /**
+     * When set, every /api/store request has to send it as `X-Storefront-Key`. The storefront has
+     * the same value, and gets it first: from then on, calls without it are refused.
+     */
+    STOREFRONT_API_KEY: optionalString,
+    /** Who in the shop is emailed about new orders and a nearly used SMS budget, comma-separated. */
+    SHOP_EMAILS: list.pipe(z.array(z.email())),
+    /** Development only: a code every staff member may use instead of their authenticator app. */
+    STAFF_DEV_CODE: optionalString,
 
     // ---- Rate limits, per IP address per minute, on the sign-in routes ----
     RATE_LIMIT_PER_MINUTE: count.default(60),
@@ -127,6 +154,12 @@ const envSchema = z
      * /api/v1/public/media route. Set it to a CDN or public bucket URL to serve files from there.
      */
     MEDIA_PUBLIC_URL: optionalString,
+    /**
+     * Staff browsers put product photos in the bucket themselves (needs MEDIA_DISK=s3, a bucket that
+     * browsers reach over https, and CORS for PUT from the storefront). Otherwise the photos come
+     * through the storefront's server.
+     */
+    MEDIA_DIRECT_UPLOAD: z.stringbool().default(false),
     /** Largest file accepted, in megabytes. */
     MEDIA_MAX_FILE_MB: count.default(100),
     /** Files per upload request. */
@@ -163,6 +196,42 @@ const envSchema = z
     S3_FORCE_PATH_STYLE: z.stringbool().default(false),
   })
   .superRefine((env, ctx) => {
+    if (env.NODE_ENV === 'production' && env.STAFF_DEV_CODE)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STAFF_DEV_CODE'],
+        message: 'must not be set in production',
+      });
+    if (env.REVALIDATE_SECRET && Buffer.byteLength(env.REVALIDATE_SECRET) < 32)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['REVALIDATE_SECRET'],
+        message: 'must be at least 32 bytes',
+      });
+    if (
+      env.STOREFRONT_API_KEY &&
+      Buffer.byteLength(env.STOREFRONT_API_KEY) < 32
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STOREFRONT_API_KEY'],
+        message: 'must be at least 32 bytes',
+      });
+    if (
+      env.STOREFRONT_API_KEY &&
+      env.STOREFRONT_API_KEY === env.REVALIDATE_SECRET
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STOREFRONT_API_KEY'],
+        message: 'must differ from REVALIDATE_SECRET',
+      });
+    if (env.MEDIA_DIRECT_UPLOAD && env.MEDIA_DISK !== 's3')
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MEDIA_DIRECT_UPLOAD'],
+        message: 'needs MEDIA_DISK=s3',
+      });
     if (env.MEDIA_DISK !== 's3') return;
     for (const key of [
       'S3_BUCKET',

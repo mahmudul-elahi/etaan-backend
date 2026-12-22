@@ -1,0 +1,128 @@
+import type { Prisma, User } from '../../generated/prisma/client.js';
+import type { Catalog, CatalogSku } from '../catalog/catalog.types.js';
+import { money } from '../catalog/product-facts.js';
+import { findSku, toLineItem, type SkuKey } from '../catalog/sku.js';
+import type { Settings } from '../content/content.schemas.js';
+import { addressSchema, type Address } from '../orders/address.js';
+import { deliveryFee, deliveryTo } from '../orders/delivery.js';
+
+/** What a checkout is made of. */
+export const checkoutRows = {
+  lines: { orderBy: { position: 'asc' } },
+  order: { select: { id: true } },
+} satisfies Prisma.CheckoutInclude;
+
+export type FullCheckout = Prisma.CheckoutGetPayload<{
+  include: typeof checkoutRows;
+}>;
+
+export interface CheckoutRules {
+  delivery: Settings['delivery'];
+  checkout: Settings['checkout'];
+}
+
+/** The saved address; null as well when an older version of the app saved it in another shape. */
+export const addressIn = ({
+  address,
+}: Pick<FullCheckout, 'address'>): Address | null =>
+  addressSchema.safeParse(address).data ?? null;
+
+/** The money at the agreed prices. The fee is null until there is an address. */
+export function amountsOf(checkout: FullCheckout, { delivery }: CheckoutRules) {
+  const subtotal = checkout.lines.reduce(
+    (sum, { price, qty }) => sum + price * qty,
+    0,
+  );
+  const address = addressIn(checkout);
+  const fee = address && deliveryFee(delivery, address.districtCode, subtotal);
+  return { subtotal, fee, total: subtotal + (fee ?? 0) };
+}
+
+/**
+ * Cash on delivery needs a phone that works: confirmed by a code in this checkout, or the same
+ * number the signed-in customer confirmed for their account.
+ */
+export function isPhoneConfirmed(
+  checkout: FullCheckout,
+  user: User | null,
+): boolean {
+  const phone = addressIn(checkout)?.phone;
+  if (!phone) return false;
+  return (
+    checkout.verifiedPhone === phone ||
+    (user !== null && user.phoneVerified && user.phone === phone)
+  );
+}
+
+/** What the storefront's three screens show. `step` is the first one that isn't finished. */
+export function toSession(
+  catalog: Catalog,
+  checkout: FullCheckout,
+  rules: CheckoutRules,
+  user: User | null,
+) {
+  const address = addressIn(checkout);
+  const { subtotal, fee, total } = amountsOf(checkout, rules);
+  const { codMaxAmount } = rules.checkout;
+  const canPayCash = total <= codMaxAmount;
+  const zone = address && deliveryTo(rules.delivery, address.districtCode);
+  const paymentDone =
+    checkout.paymentMethod !== null &&
+    canPayCash &&
+    isPhoneConfirmed(checkout, user);
+  return {
+    id: checkout.id,
+    status: checkout.status,
+    orderId: checkout.order?.id ?? null,
+    step: !address ? 'address' : paymentDone ? 'review' : 'payment',
+    heldUntil: checkout.heldUntil.toISOString(),
+    lines: checkout.lines.flatMap((line) => {
+      const sku = skuNow(catalog, line);
+      if (!sku) return [];
+      return [
+        {
+          ...toLineItem(catalog, sku),
+          qty: line.qty,
+          unitPrice: money(line.price),
+          lineTotal: money(line.price * line.qty),
+        },
+      ];
+    }),
+    address,
+    customer: user && {
+      name: `${user.firstName} ${user.lastName}`.trim(),
+      phone: user.phone,
+      email: user.email,
+    },
+    delivery: zone && {
+      zone: zone.id,
+      zoneName: zone.name,
+      etaDays: zone.etaDays,
+    },
+    pricing: {
+      subtotal: money(subtotal),
+      delivery: fee === null ? null : money(fee),
+      total: money(total),
+    },
+    paymentMethods: [{ id: 'cod', available: canPayCash }],
+    paymentMethod: checkout.paymentMethod,
+    codMaxAmount: money(codMaxAmount),
+  };
+}
+
+/** The colour or size may have been taken off the product since: the checkout still shows it. */
+function skuNow(catalog: Catalog, line: SkuKey): CatalogSku | undefined {
+  const sku = findSku(catalog, line);
+  if (sku) return sku;
+  const product = catalog.all.find(({ id }) => id === line.productId);
+  const { productId, colour, size } = line;
+  return (
+    product && {
+      id: `${productId}-${colour}-${size}`,
+      product,
+      colour,
+      size,
+      qty: 0,
+    }
+  );
+}

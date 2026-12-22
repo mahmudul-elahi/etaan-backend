@@ -14,6 +14,9 @@ export const MEDIA_DISK = 'media';
 /** Files are stored under this prefix, e.g. files/<uuid>.webp. Keys are random and never reused. */
 export const FILES_PREFIX = 'files/';
 
+/** Photos a browser put in the bucket itself, until they are confirmed. */
+export const PENDING_PREFIX = 'pending/';
+
 /** Stored files never change at their key, so browsers and CDNs may keep them for a year. */
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 

@@ -1,0 +1,37 @@
+// Bags (src/modules/cart).
+
+/// A customer's bag on all their devices, or a guest's on one device. Only the wish is stored: the
+/// price, and how many can be had, come from the catalogue each time the bag is shown.
+model Cart {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String?  @unique @db.Uuid
+  /// SHA-256 of the storefront's bag id (x-cart-session): who knows that id owns the bag.
+  sessionHash String?  @unique
+  /// 30 days after the last change.
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  user  User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lines CartLine[]
+
+  @@index([expiresAt])
+}
+
+model CartLine {
+  /// Also the order the lines are shown in.
+  id        Int    @id @default(autoincrement())
+  cartId    String @db.Uuid
+  productId String
+  colour    String
+  size      String
+  /// How many they want; what is left may be less.
+  qty       Int
+  /// The price they saw when they added or changed the line, to tell them when it differs.
+  seenPrice Int
+
+  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, productId, colour, size])
+  @@index([productId])
+}

@@ -17,4 +17,20 @@ export async function seedDemoUsers(prisma: PrismaClient): Promise<void> {
     });
     console.log(`user   ${email}`);
   }
+  // The storefront's demo customers: one with a name, one who still has to fill it in.
+  await prisma.user.upsert({
+    where: { email: 'demo@example.com' },
+    update: {},
+    create: {
+      email: 'demo@example.com',
+      firstName: 'Demo',
+      lastName: 'Customer',
+      emailVerified: true,
+    },
+  });
+  await prisma.user.upsert({
+    where: { phone: '+8801711000001' },
+    update: {},
+    create: { phone: '+8801711000001', phoneVerified: true },
+  });
 }

@@ -1,10 +1,13 @@
 // Sign-in: one-time codes and refresh tokens (src/modules/auth).
 
-/// One-time sign-in codes. Only an HMAC of the code is stored.
+/// One-time codes. Only an HMAC of the code is stored.
 model OtpCode {
   id         String    @id @default(uuid()) @db.Uuid
   /// Normalized email (lowercase) or phone (E.164).
   identifier String
+  /// "login", "verify" to add an email / phone to an account, or "cod" to confirm the phone of a
+  /// cash on delivery order. A code only works for its purpose.
+  purpose    String    @default("login")
   codeHash   String
   attempts   Int       @default(0)
   expiresAt  DateTime

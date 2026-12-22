@@ -17,5 +17,6 @@ import { PrismaRefreshTokenStore } from './stores/prisma-refresh-token.store.js'
     PrismaRefreshTokenStore,
     { provide: OtpSender, useClass: DefaultOtpSender },
   ],
+  exports: [OtpService],
 })
 export class AuthModule {}

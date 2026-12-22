@@ -1,0 +1,37 @@
+// Sign-ins of the storefront and its staff console (src/modules/sessions). Tokens are random
+// strings the storefront's server keeps in httpOnly cookies; only their hashes are stored.
+
+/// One sign-in, of a customer or of a staff member. Deleting it ends every token at once.
+model AuthSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @db.Uuid
+  staffId   String?
+  /// "Keep me signed in": sent back with every token pair, so the cookies can match.
+  remember  Boolean
+  createdAt DateTime @default(now())
+  /// The sign-in never outlives this, however often it is refreshed.
+  endsAt    DateTime
+
+  user   User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  staff  Staff?      @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  tokens AuthToken[]
+
+  @@index([userId])
+  @@index([staffId])
+  @@index([endsAt])
+}
+
+/// An access + refresh pair. A refresh marks it used and adds the next one.
+model AuthToken {
+  refreshHash      String    @id
+  accessHash       String    @unique
+  sessionId        String    @db.Uuid
+  accessExpiresAt  DateTime
+  refreshExpiresAt DateTime
+  usedAt           DateTime?
+
+  session AuthSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([refreshExpiresAt])
+}

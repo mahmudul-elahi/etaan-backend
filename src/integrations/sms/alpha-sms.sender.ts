@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { SmsDeliveryError, SmsSender } from './sms-sender.js';
+import { SmsDeliveryError, SmsSender, type SmsFailure } from './sms-sender.js';
 
 export interface AlphaSmsOptions {
   apiKey: string;
@@ -9,21 +9,32 @@ export interface AlphaSmsOptions {
   timeoutMs?: number;
 }
 
-/** Alpha's documented error codes (https://sms.net.bd/api). */
-const ERRORS: Record<string, string> = {
-  '400': 'Missing or invalid parameter',
-  '403': 'No permission',
-  '405': 'Authorization required (check ALPHA_SMS_API_KEY)',
-  '409': 'Unknown server error',
-  '410': 'Account expired',
-  '411': 'Reseller account expired or suspended',
-  '413': 'Invalid sender ID',
-  '414': 'Message is empty',
-  '415': 'Message is too long',
-  '416': 'No valid number found',
-  '417': 'Insufficient balance',
-  '420': 'Content blocked',
+/** Alpha's documented error codes (https://sms.net.bd/api), and what each says about the message. */
+const ERRORS: Record<string, [reason: string, failure: SmsFailure]> = {
+  '400': ['Missing or invalid parameter', 'permanent'],
+  // The account: someone can put it right, and then the same message goes through.
+  '403': ['No permission', 'temporary'],
+  '405': ['Authorization required (check ALPHA_SMS_API_KEY)', 'temporary'],
+  '409': ['Unknown server error', 'unknown'],
+  '410': ['Account expired', 'temporary'],
+  '411': ['Reseller account expired or suspended', 'temporary'],
+  '413': ['Invalid sender ID', 'temporary'],
+  '414': ['Message is empty', 'permanent'],
+  '415': ['Message is too long', 'permanent'],
+  '416': ['No valid number found', 'permanent'],
+  '417': ['Insufficient balance', 'temporary'],
+  '420': ['Content blocked', 'permanent'],
 };
+
+/** Failures from before the request left this server; after any other it may have been read. */
+const NEVER_CONNECTED = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
 
 /** Alpha Net Bangladesh (sms.net.bd) gateway. Delivers to Bangladeshi numbers only. */
 @Injectable()
@@ -57,8 +68,12 @@ export class AlphaSmsSender extends SmsSender {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
+      const { message, cause } = error as Error;
+      const code = (cause as { code?: string } | undefined)?.code;
       throw new SmsDeliveryError(
-        `Alpha SMS unreachable: ${(error as Error).message}`,
+        `Alpha SMS unreachable: ${message}`,
+        code,
+        code && NEVER_CONNECTED.has(code) ? 'temporary' : 'unknown',
       );
     }
 
@@ -71,9 +86,16 @@ export class AlphaSmsSender extends SmsSender {
     // The docs show `error` as a number; some of their samples compare it as a string.
     if (!result || String(result.error) !== '0') {
       const code = result?.error ?? response.status;
-      const reason =
-        ERRORS[String(code)] ?? result?.msg ?? `HTTP ${response.status}`;
-      throw new SmsDeliveryError(`Alpha SMS error ${code}: ${reason}`, code);
+      // Only Alpha's own answer counts: a proxy's 400 or 403 page says nothing about the message.
+      const [reason, failure] = (result && ERRORS[String(code)]) || [
+        result?.msg ?? `HTTP ${response.status}`,
+        'unknown' as const,
+      ];
+      throw new SmsDeliveryError(
+        `Alpha SMS error ${code}: ${reason}`,
+        code,
+        failure,
+      );
     }
     this.logger.log('SMS submitted', { requestId: result.data?.request_id });
   }

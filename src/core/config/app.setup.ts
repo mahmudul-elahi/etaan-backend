@@ -5,10 +5,16 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from './env.validation.js';
+import { json, type NextFunction, type Request, type Response } from 'express';
+import { STORE_PATH } from '../store-api/store-controller.decorator.js';
+import { isFromStorefront } from '../store-api/storefront-key.guard.js';
 import { RequestContext } from '../http/request-context.js';
 import { requestLogger } from '../http/request-logger.middleware.js';
 
 export const API_PREFIX = 'api';
+
+/** A photo of 3 MB as base64, and the JSON around it. */
+const PHOTO_BODY_LIMIT = '4300kb';
 
 /**
  * Settings that main.ts and the e2e tests share, so tests run the app as it is deployed.
@@ -24,6 +30,16 @@ export function configureApp(app: INestApplication): INestApplication {
   // First: every request gets an id (X-Request-Id) before anything can refuse it.
   app.use(RequestContext.middleware);
   if (config.get('REQUEST_LOGGING', { infer: true })) app.use(requestLogger);
+
+  // Product photos arrive as JSON, bigger than any other body may be (see PhotoUploadsService).
+  // Wrapped, because Nest leaves out its own JSON parser when it finds one by its name. Only the
+  // storefront gets the bigger limit: this runs before StorefrontKeyGuard can refuse anyone.
+  const photoBody = json({ limit: PHOTO_BODY_LIMIT });
+  app.use(
+    `${STORE_PATH}/admin/media/:id/upload`,
+    (req: Request, res: Response, next: NextFunction) =>
+      isFromStorefront(req) ? photoBody(req, res, next) : next(),
+  );
 
   app.setGlobalPrefix(API_PREFIX);
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });

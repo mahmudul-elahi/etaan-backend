@@ -1,0 +1,30 @@
+/// Second factors kept by @nestjs/authentication's MfaService (its MfaStore), by user id.
+/// Today only staff have one; the id is the Staff id.
+model MfaAuthenticator {
+  userId        String  @id
+  /// Sealed by MfaService (AES-256-GCM, `v1.<keyId>.…`).
+  secret        String
+  /// False until a code from the app proved it works.
+  confirmed     Boolean @default(false)
+  /// A replacement being set up; `secret` works until it is confirmed.
+  pendingSecret String?
+  /// The time step of the last accepted code, so a code works once.
+  lastUsedStep  Int?
+}
+
+/// Recovery codes, hashed by MfaService.
+model MfaRecoveryCode {
+  userId String
+  hash   String
+
+  @@id([userId, hash])
+}
+
+/// Wrong codes, for MfaService's lockout.
+model MfaFailure {
+  id     BigInt   @id @default(autoincrement())
+  userId String
+  at     DateTime
+
+  @@index([userId, at])
+}

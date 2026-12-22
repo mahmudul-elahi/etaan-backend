@@ -1,10 +1,12 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   NotFoundException,
   type ArgumentsHost,
 } from '@nestjs/common';
 import { AllExceptionsFilter } from '@src/core/http/all-exceptions.filter.js';
+import { badChoice } from '@src/core/store-api/store-error.js';
 import { RequestContext } from '@src/core/http/request-context.js';
 import { Prisma } from '@src/generated/prisma/client.js';
 
@@ -15,6 +17,7 @@ describe('AllExceptionsFilter', () => {
     const res = {
       headersSent: false,
       status: vi.fn().mockReturnThis(),
+      setHeader: vi.fn(),
       json: vi.fn(),
     };
     const host = {
@@ -31,6 +34,10 @@ describe('AllExceptionsFilter', () => {
     return {
       status: res.status.mock.calls[0]?.[0] as number,
       body: res.json.mock.calls[0]?.[0] as Record<string, unknown>,
+      headers: Object.fromEntries(res.setHeader.mock.calls) as Record<
+        string,
+        string
+      >,
     };
   };
 
@@ -89,5 +96,45 @@ describe('AllExceptionsFilter', () => {
     );
     expect(status).toBe(500);
     expect(body.message).toBe('Internal server error');
+  });
+
+  describe('under /api/store', () => {
+    const url = '/api/store/catalog/products';
+
+    it("answers in the storefront's shape", () => {
+      const { status, body, headers } = respond(
+        new HttpException(
+          { statusCode: 429, message: 'Wait', retryAfter: 7 },
+          429,
+        ),
+        url,
+      );
+      expect(status).toBe(429);
+      expect(body).toEqual({
+        error: {
+          status: 429,
+          code: 'RATE_LIMITED',
+          message: 'Wait',
+          requestId: 'req-1',
+        },
+      });
+      expect(headers).toEqual({ 'Retry-After': '7' });
+    });
+
+    it('names the wrong fields', () => {
+      expect(respond(badChoice('slug'), url).body).toMatchObject({
+        error: {
+          code: 'VALIDATION_FAILED',
+          fieldErrors: { slug: ['invalid'] },
+        },
+      });
+    });
+
+    it('says nothing about an unexpected error', () => {
+      const { status, body } = respond(new Error('password=hunter2'), url);
+      expect(status).toBe(500);
+      expect(body).toMatchObject({ error: { code: 'INTERNAL' } });
+      expect(JSON.stringify(body)).not.toContain('hunter2');
+    });
   });
 });
