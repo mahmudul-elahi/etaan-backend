@@ -56,7 +56,8 @@ To run both projects:
    PORT=4000
    OTP_TTL_SECONDS=600
    STOREFRONT_URL=http://localhost:3000
-   REVALIDATE_SECRET=<32 characters or more>
+   STOREFRONT_API_KEY=<32 characters or more>
+   REVALIDATE_SECRET=<32 characters or more, another value>
    STAFF_DEV_CODE=246810   # development only
    ```
 
@@ -75,16 +76,33 @@ To run both projects:
    ```bash
    MOCK_BACKEND=false
    BACKEND_API_URL=http://localhost:4000/api
+   STOREFRONT_API_KEY=<the same key>
    REVALIDATE_SECRET=<the same secret>
    ```
 
+### Who calls it
+
+The storefront has no API routes of its own. Two kinds of callers use this one:
+
+- **The storefront's server**, while it renders a page. It sends `STOREFRONT_API_KEY` in `X-Storefront-Key` and speaks for its visitor: `Authorization`, `X-Cart-Session`, `X-Client-IP`. A wrong key gets a 403.
+- **Visitors' browsers**, without a key, on the shop's own address: `/api/*` there is `/api/*` here, and `/admin/api/*` is `/api/admin/*`. nginx maps them on the live site, `rewrites()` in the storefront's `next.config.ts` in development. For browsers this server
+  - keeps the sign-in and the bag in cookies (`at`, `rt`, `sx`, `cart_sid`, `cart_has`; staff: `__Secure-adm_*`), so no answer holds a token,
+  - accepts changes only from the pages in `STOREFRONT_ORIGINS`,
+  - limits how often each address, bag, account and staff member may ask (`src/core/store-api/browser-limits.ts`).
+
+**Without `STOREFRONT_API_KEY` the two can't be told apart**: everyone counts as the storefront's server, cookies are ignored and nobody can sign in from a browser.
+
+After a catalogue change this server calls `POST {STOREFRONT_URL}/revalidate`, signed with `REVALIDATE_SECRET`, so the storefront reads the changed pages again.
+
+[docs/FRONTEND-NO-API-FOLDER.md](docs/FRONTEND-NO-API-FOLDER.md) has the storefront's side of this.
+
 All shop data lives in PostgreSQL; the code holds none. The seeders in `prisma/seeds` add only what is missing, so they can run again at any time:
 
-| Seeder | Adds | When |
-| --- | --- | --- |
-| `admins.seed.ts` | admins from `ADMIN_IDENTIFIERS` | always |
-| `shop.seed.ts` | colours, fits, seasons, product types, sizes, size guides, categories, home page, menu, announcement, delivery fees, checkout rules | always |
-| `storefront.seed.ts`, `staff.seed.ts`, `users.seed.ts`, `orders.seed.ts`, `audit.seed.ts` | demo products, flash sale, text pages, staff, customers, two months of orders, sample activity | not in production, nor with `db:seed:base` |
+| Seeder                                                                                    | Adds                                                                                                                                | When                                       |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `admins.seed.ts`                                                                          | admins from `ADMIN_IDENTIFIERS`                                                                                                     | always                                     |
+| `shop.seed.ts`                                                                            | colours, fits, seasons, product types, sizes, size guides, categories, home page, menu, announcement, delivery fees, checkout rules | always                                     |
+| `storefront.seed.ts`, `staff.seed.ts`, `users.seed.ts`, `orders.seed.ts`, `audit.seed.ts` | demo products, flash sale, text pages, staff, customers, two months of orders, sample activity                                      | not in production, nor with `db:seed:base` |
 
 **After an update, seed again** (`npm run db:seed:base`): an update can bring a setting of its own. Checkout answers 503 until the `checkout` setting is there.
 
@@ -111,14 +129,30 @@ npm run staff -- list
 
 ### Product photos
 
-By default a photo goes through the storefront's server. With `MEDIA_DISK=s3` and `MEDIA_DIRECT_UPLOAD=true` the browser puts it in the bucket itself; that needs a bucket browsers reach over https, with CORS for `PUT` and `Content-Type` from the storefront's address (its `MEDIA_UPLOAD_ORIGIN`). When `MEDIA_PUBLIC_URL` is https, the shop shows photos straight from there (its `MEDIA_PUBLIC_ORIGIN`).
+By default the browser sends a photo to this server (`PUT /admin/api/media/:id/upload`). With `MEDIA_DISK=s3` and `MEDIA_DIRECT_UPLOAD=true` the browser puts it in the bucket itself; that needs a bucket browsers reach over https, with CORS for `PUT` and `Content-Type` from the storefront's address (its `MEDIA_UPLOAD_ORIGIN`). When `MEDIA_PUBLIC_URL` is https, the shop shows photos straight from there (its `MEDIA_PUBLIC_ORIGIN`).
 
 ### In production
 
-The storefront calls this API over the public internet, so two things protect it:
+The storefront and this API share one address, behind nginx:
 
-- **https**, from nginx in front of the API. Photos arrive as JSON of up to 4.3 MB and nginx accepts 1 MB by default, so set `client_max_body_size 5m;` for the API.
-- **`STOREFRONT_API_KEY`**, the same value in the storefront. Every call without it in `X-Storefront-Key` gets a 403. Set it in the storefront first, then here; until then anyone can call the storefront API. Use another value than `REVALIDATE_SECRET`, and other values on the test server than on the live one.
+```nginx
+client_max_body_size 5m;   # product photos
+
+proxy_http_version 1.1;
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+
+location /api/v1/    { return 404; }   # not part of the shop
+location /api/admin/ { return 404; }   # the console uses /admin/api/
+location /api/       { proxy_pass http://127.0.0.1:4600; }
+location /admin/api/ { proxy_pass http://127.0.0.1:4600/api/admin/; }
+location /           { proxy_pass http://127.0.0.1:3000; }
+```
+
+`X-Forwarded-For` has to be replaced, not added to: a visitor can send one too, and the limits count by it. Behind Cloudflare, nginx first restores the real address (`real_ip_header`).
+
+In this project's `.env`: `STOREFRONT_URL=https://<the shop>`, `STOREFRONT_API_KEY` and `REVALIDATE_SECRET` (two different values, the same in the storefront, and others than on the test server), and `TRUST_PROXY=loopback,uniquelocal`. `ADMIN_IP_ALLOWLIST` limits the staff API to some addresses; `ORDERS_OPEN=false` stops new orders and nothing else.
 
 After the first deployment, seed the shop once: `docker compose -f docker-compose.prod.yml exec api npx prisma db seed` (no demo data there). Content pages answer 404 until their texts are in the database.
 

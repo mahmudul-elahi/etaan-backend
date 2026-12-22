@@ -1,4 +1,4 @@
-import { isStoreUrl } from '@src/core/store-api/store-controller.decorator.js';
+import { isStoreUrl } from '@src/core/store-api/store-url.js';
 
 describe('isStoreUrl', () => {
   it.each(['/api/cart', '/api/admin/orders?page=1', '/api/nothing', '/api/v'])(

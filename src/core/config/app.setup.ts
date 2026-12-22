@@ -6,6 +6,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { Env } from './env.validation.js';
 import { json, type NextFunction, type Request, type Response } from 'express';
+import { browserRequests } from '../store-api/browser.js';
 import { isFromStorefront } from '../store-api/storefront-key.guard.js';
 import { RequestContext } from '../http/request-context.js';
 import { requestLogger } from '../http/request-logger.middleware.js';
@@ -29,8 +30,9 @@ export function configureApp(app: INestApplication): INestApplication {
   // First: every request gets an id (X-Request-Id) before anything can refuse it.
   app.use(RequestContext.middleware);
   if (config.get('REQUEST_LOGGING', { infer: true })) app.use(requestLogger);
+  app.use(browserRequests);
 
-  // Product photos arrive as JSON, bigger than any other body may be (see PhotoUploadsService).
+  // Product photos arrive from the storefront's server as JSON, bigger than any other body may be (see PhotoUploadsService).
   // Wrapped, because Nest leaves out its own JSON parser when it finds one by its name. Only the
   // storefront gets the bigger limit: this runs before StorefrontKeyGuard can refuse anyone.
   const photoBody = json({ limit: PHOTO_BODY_LIMIT });

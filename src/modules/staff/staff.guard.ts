@@ -10,6 +10,8 @@ import {
 import { Reflector } from '@nestjs/core';
 import { ApiBearerAuth } from '@nestjs/swagger';
 import type { Request } from 'express';
+import { BrowserLimits } from '../../core/store-api/browser-limits.js';
+import { authorizationOf } from '../../core/store-api/browser.js';
 import { clientIp } from '../../core/store-api/client-ip.js';
 import {
   StoreError,
@@ -43,13 +45,14 @@ export class StaffGuard implements CanActivate {
   constructor(
     private readonly sessions: SessionsService,
     private readonly reflector: Reflector,
+    private readonly limits: BrowserLimits,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<StaffRequest>();
     const { staff, expiresAt } = await this.sessions.authenticate(
       'staff',
-      request.headers.authorization,
+      authorizationOf(request),
     );
     if (!staff || staff.disabledAt) throw unauthenticated();
     const permission = this.reflector.getAllAndOverride<Permission | undefined>(
@@ -58,6 +61,7 @@ export class StaffGuard implements CanActivate {
     );
     if (permission && !permissionsOf(staff.role).includes(permission))
       throw new StoreError(403, 'FORBIDDEN', 'Forbidden.');
+    await this.limits.checkStaff(request, staff.id);
     request.staffMember = { staff, expiresAt, ...requestOrigin(request) };
     return true;
   }

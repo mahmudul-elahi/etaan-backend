@@ -5,6 +5,7 @@ import {
   type ExecutionContext,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { authorizationOf } from '../../core/store-api/browser.js';
 import { unauthenticated } from '../../core/store-api/store-error.js';
 import type { User } from '../../generated/prisma/client.js';
 import { SessionsService } from '../sessions/sessions.service.js';
@@ -26,7 +27,7 @@ export class CustomerGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<CustomerRequest>();
     const { user, expiresAt } = await this.sessions.authenticate(
       'customer',
-      request.headers.authorization,
+      authorizationOf(request),
     );
     if (!user) throw unauthenticated();
     request.customer = { user, expiresAt };

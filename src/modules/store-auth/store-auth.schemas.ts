@@ -35,8 +35,9 @@ export const otpVerifySchema = z.discriminatedUnion('channel', [
   z.object({ ...email, code, remember }),
 ]);
 
+/** Browsers send theirs in a cookie. */
 export const refreshSchema = z.object({
-  refreshToken: z.string().min(1).max(2048),
+  refreshToken: z.string().min(1).max(2048).optional(),
 });
 export const logoutSchema = z.object({
   refreshToken: z.string().min(1).max(2048).optional(),

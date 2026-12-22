@@ -14,6 +14,7 @@ import { QueueModule } from './core/queue/queue.module.js';
 import { RedisModule } from './core/redis/redis.module.js';
 import { redisConnection } from './core/redis/redis.service.js';
 import { RedisThrottlerStorage } from './core/redis/redis-throttler.storage.js';
+import { StoreApiModule } from './core/store-api/store-api.module.js';
 import { MailModule } from './integrations/mail/mail.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { runsWorkers, WorkersModule } from './workers.module.js';
@@ -51,6 +52,7 @@ import { ObserveModule } from './core/config/observe.js';
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     DatabaseModule,
     RedisModule,
+    StoreApiModule,
     QueueModule,
     PoliciesModule,
     SmsModule,

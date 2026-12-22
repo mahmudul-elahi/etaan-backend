@@ -1,5 +1,6 @@
 import {
   Injectable,
+  StreamableFile,
   type CallHandler,
   type ExecutionContext,
   type NestInterceptor,
@@ -23,7 +24,9 @@ export class StoreEnvelopeInterceptor implements NestInterceptor {
   ): Observable<unknown> {
     return next.handle().pipe(
       map((result: unknown) => {
-        if (result === undefined) return undefined;
+        // Nothing, or a file: sent as it is.
+        if (result === undefined || result instanceof StreamableFile)
+          return result;
         return result instanceof WithMeta
           ? { data: result.data, meta: result.meta }
           : { data: result };

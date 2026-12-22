@@ -6,6 +6,7 @@ import {
   type ExecutionContext,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { authorizationOf } from '../../core/store-api/browser.js';
 import {
   StoreError,
   unauthenticated,
@@ -40,7 +41,7 @@ export class ShopperGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<ShopperRequest>();
-    const { authorization } = request.headers;
+    const authorization = authorizationOf(request);
     const session = request.header('x-cart-session') ?? '';
     request.shopper = {
       user:

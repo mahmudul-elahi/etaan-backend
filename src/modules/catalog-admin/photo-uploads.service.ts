@@ -25,7 +25,7 @@ import { PHOTO_TYPE } from './product-photos.js';
 
 const UPLOAD_TTL = 15 * 60_000;
 /** The console shrinks photos before it sends them. */
-const MAX_BYTES = 3 * 1024 * 1024;
+export const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_SIDE = 2000;
 
 const side = z.int().min(1).max(MAX_SIDE);
@@ -100,11 +100,15 @@ export class PhotoUploadsService {
     };
   }
 
-  /** The bytes, passed on by the storefront's server. */
-  async receive(mediaId: string, data: string): Promise<void> {
+  /** The bytes, from the browser or passed on by the storefront's server. */
+  async receive(mediaId: string, bytes: Buffer): Promise<void> {
     const { fileId, announced } = await this.find(mediaId);
-    await assertAnnounced(Buffer.from(data, 'base64'), announced);
-    await this.redis.set(bytesKey(fileId), data, UPLOAD_TTL);
+    await assertAnnounced(bytes, announced);
+    await this.redis.set(
+      bytesKey(fileId),
+      bytes.toString('base64'),
+      UPLOAD_TTL,
+    );
   }
 
   /** Keeps the photo. From here on it can be put on a product. Asking twice is fine. */
@@ -148,25 +152,21 @@ export class PhotoUploadsService {
     return answer(mediaId, announced.width, announced.height);
   }
 
-  /** The bytes of a photo, as the storefront's /api/media/:id asks for them. */
-  async read(mediaId: string) {
+  async read(mediaId: string): Promise<Buffer> {
     const fileId = toFileId(mediaId);
     const file = fileId
       ? await this.prisma.mediaFile.findUnique({ where: { id: fileId } })
       : null;
     if (file?.contentType !== PHOTO_TYPE) throw notFound('No such photo.');
     const { body } = await this.disk.get(file.key);
-    return {
-      contentType: PHOTO_TYPE,
-      data: (await buffer(body)).toString('base64'),
-    };
+    return buffer(body);
   }
 
   private async uploadTo(fileId: string, bytes: number) {
     if (!this.direct)
       return {
-        // The storefront's own route, which passes the bytes on to `receive`: the storage doesn't
-        // have to be reachable from browsers.
+        // Our own route `receive`, under the shop's address: the storage doesn't have to be
+        // reachable from browsers.
         url: `/admin/api/media/${toMediaId(fileId)}/upload`,
         method: 'PUT',
         headers: { 'Content-Type': PHOTO_TYPE },

@@ -8,12 +8,13 @@ export const staffLoginSchema = z.object({
     .transform((email) => email.toLowerCase()),
   password: z.string().min(1).max(200),
 });
+/** Browsers send the challenge, and below the refresh token, in a cookie. */
 export const staffVerifySchema = z.object({
-  challengeId: z.string().min(16).max(128),
+  challengeId: z.string().min(16).max(128).optional(),
   code: z.string().regex(/^\d{6}$/),
 });
 export const staffRefreshSchema = z.object({
-  refreshToken: z.string().min(1).max(2048),
+  refreshToken: z.string().min(1).max(2048).optional(),
 });
 export const staffLogoutSchema = z.object({
   refreshToken: z.string().min(1).max(2048).optional(),

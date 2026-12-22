@@ -98,8 +98,8 @@ const envSchema = z
     /** Codes per email / phone per hour (caps SMS cost). */
     OTP_MAX_PER_HOUR: count.default(5),
     /**
-     * SMS per day over all customers: codes and order messages together. The storefront's server
-     * makes every request, so limits per IP can't stop someone from running up the SMS bill; this does.
+     * SMS per day over all customers: codes and order messages together. Limits per IP
+     * can't stop someone with many addresses from running up the SMS bill; this does.
      */
     SMS_PER_DAY: count.default(1000),
     /** Codes the storefront may send by email per day, over all customers. */
@@ -111,10 +111,20 @@ const envSchema = z
     /** Signs the cache refresh calls; the storefront has the same value. */
     REVALIDATE_SECRET: optionalString,
     /**
-     * When set, every storefront request (/api, but not /api/v1) has to send it as `X-Storefront-Key`. The storefront has
-     * the same value, and gets it first: from then on, calls without it are refused.
+     * What the storefront's server sends as `X-Storefront-Key` with every request (/api, but not /api/v1); it has
+     * the same value. Requests without one then count as a browser's and use its cookies. Until it
+     * is set, everyone counts as the storefront's server.
      */
     STOREFRONT_API_KEY: optionalString,
+    /**
+     * The shop's addresses as browsers see them, comma-separated: changes a browser asks for have
+     * to come from one of these. Default: STOREFRONT_URL, and http://localhost:3000 outside production.
+     */
+    STOREFRONT_ORIGINS: list,
+    /** Addresses the staff console may be used from, comma-separated. Empty: any. */
+    ADMIN_IP_ALLOWLIST: list,
+    /** false: no new orders; everything else keeps working. */
+    ORDERS_OPEN: z.stringbool().default(true),
     /** Who in the shop is emailed about new orders and a nearly used SMS budget, comma-separated. */
     SHOP_EMAILS: list.pipe(z.array(z.email())),
     /** Development only: a code every staff member may use instead of their authenticator app. */
@@ -202,6 +212,17 @@ const envSchema = z
         path: ['STAFF_DEV_CODE'],
         message: 'must not be set in production',
       });
+    // Whoever counts as the storefront's server can speak for any visitor.
+    if (
+      env.NODE_ENV === 'production' &&
+      env.STOREFRONT_URL &&
+      !env.STOREFRONT_API_KEY
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STOREFRONT_API_KEY'],
+        message: 'required in production with STOREFRONT_URL',
+      });
     if (env.REVALIDATE_SECRET && Buffer.byteLength(env.REVALIDATE_SECRET) < 32)
       ctx.addIssue({
         code: 'custom',
@@ -249,6 +270,13 @@ const envSchema = z
   .transform((env) => ({
     ...env,
     SWAGGER_ENABLED: env.SWAGGER_ENABLED ?? env.NODE_ENV !== 'production',
+    STOREFRONT_ORIGINS: (env.STOREFRONT_ORIGINS.length > 0
+      ? env.STOREFRONT_ORIGINS
+      : [
+          env.STOREFRONT_URL ?? '',
+          env.NODE_ENV === 'production' ? '' : 'http://localhost:3000',
+        ]
+    ).flatMap((url) => (URL.canParse(url) ? [new URL(url).origin] : [])),
     SMTP_SECURE: env.SMTP_SECURE ?? env.SMTP_PORT === 465,
     MEDIA_PUBLIC_URL: (
       env.MEDIA_PUBLIC_URL ?? `http://localhost:${env.PORT}/api/v1/public/media`

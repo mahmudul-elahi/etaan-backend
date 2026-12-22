@@ -14,7 +14,7 @@ interface StoreErrorOptions {
 export class StoreError extends HttpException {
   constructor(
     status: number,
-    code: string,
+    readonly code: string,
     message: string,
     options: StoreErrorOptions = {},
   ) {

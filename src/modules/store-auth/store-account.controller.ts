@@ -1,5 +1,6 @@
 import { Body, HttpCode, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { LimitBrowsers, LIMITS } from '../../core/store-api/browser-limits.js';
 import { StoreController } from '../../core/store-api/store-controller.decorator.js';
 import { StoreInput } from '../../core/store-api/store-input.pipe.js';
 import {
@@ -29,6 +30,7 @@ export class StoreAccountController {
   ) {}
 
   @Patch('profile')
+  @LimitBrowsers(LIMITS.profile)
   @ApiOperation({ summary: "Change the customer's name" })
   async profile(
     @Customer() { user }: SignedInCustomer,
@@ -41,6 +43,7 @@ export class StoreAccountController {
 
   @Post('contact/send')
   @HttpCode(200)
+  @LimitBrowsers(LIMITS.sendCode)
   @ApiOperation({ summary: 'Send a code to a phone or email to add' })
   async sendCode(@Body(new StoreInput(contactSchema)) body: Contact) {
     const identifier = toIdentifier(body);
@@ -50,6 +53,7 @@ export class StoreAccountController {
 
   @Post('contact/verify')
   @HttpCode(200)
+  @LimitBrowsers(LIMITS.checkCode)
   @ApiOperation({ summary: 'Add the phone or email with its code' })
   async verifyCode(
     @Customer() { user }: SignedInCustomer,

@@ -10,7 +10,7 @@ export interface RefreshTagsJob {
 /** The storefront takes at most 64 tags and 8 KB per call. */
 export const MAX_TAGS_PER_CALL = 32;
 
-/** Signature headers of a call to the storefront's POST /api/revalidate. */
+/** Signature headers of a call to the storefront's POST /revalidate. */
 export function signedHeaders(secret: string, body: string, now: number) {
   const timestamp = String(Math.floor(now / 1000));
   const signature = createHmac('sha256', secret)

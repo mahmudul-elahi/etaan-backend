@@ -29,7 +29,7 @@ export class StorefrontCacheProcessor extends WorkerHost {
   async process(job: Job<RefreshTagsJob>): Promise<void> {
     if (!this.url || !this.secret) return;
     const body = JSON.stringify({ tags: job.data.tags });
-    const response = await fetch(new URL('/api/revalidate', this.url), {
+    const response = await fetch(new URL('/revalidate', this.url), {
       method: 'POST',
       headers: signedHeaders(this.secret, body, Date.now()),
       body,

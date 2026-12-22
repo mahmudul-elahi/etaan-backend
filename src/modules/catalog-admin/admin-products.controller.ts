@@ -7,10 +7,13 @@ import {
   Patch,
   Post,
   Query,
+  StreamableFile,
 } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
+import { FromBrowser, type Browser } from '../../core/store-api/browser.js';
 import { StoreController } from '../../core/store-api/store-controller.decorator.js';
 import { StoreInput } from '../../core/store-api/store-input.pipe.js';
+import { dhakaDay } from '../../core/time/dhaka-day.js';
 import {
   CurrentStaff,
   StaffCan,
@@ -18,6 +21,7 @@ import {
 } from '../staff/staff.guard.js';
 import { AdminProductsService } from './admin-products.service.js';
 import { ProductEditorService } from './product-editor.service.js';
+import { productsCsv } from './products-csv.js';
 import {
   adminProductListSchema,
   productBulkSchema,
@@ -57,8 +61,16 @@ export class AdminProductsController {
   @Get('export')
   @StaffCan('products.export')
   @ApiOperation({ summary: 'The filtered list or the ticked rows, up to 5000' })
-  export(@Query(new StoreInput(productExportSchema)) query: ProductExport) {
-    return this.products.export(query);
+  async export(
+    @Query(new StoreInput(productExportSchema)) query: ProductExport,
+    @FromBrowser() browser: Browser | null,
+  ) {
+    const found = await this.products.export(query);
+    if (!browser) return found;
+    return new StreamableFile(Buffer.from(productsCsv(found.items)), {
+      type: 'text/csv; charset=utf-8',
+      disposition: `attachment; filename="products-${dhakaDay(new Date())}.csv"`,
+    });
   }
 
   @Post('bulk')

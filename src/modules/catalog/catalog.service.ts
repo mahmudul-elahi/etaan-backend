@@ -103,6 +103,22 @@ export class CatalogService {
     }));
   }
 
+  /** Whether the shop has this page, /c/<path> or /p/<slug>; the new address when it has moved. */
+  async pageAt(kind: string, path: string): Promise<boolean | string> {
+    const { active, categories, categoryByPath } = await this.store.read();
+    if (kind === 'c') {
+      if (categoryByPath.has(path)) return true;
+      const moved = categories.find((entry) =>
+        entry.formerPaths.includes(path),
+      );
+      return moved ? `/c/${moved.path}` : false;
+    }
+    if (kind !== 'p') return false;
+    if (active.some(({ slug }) => slug === path)) return true;
+    const moved = active.find((entry) => entry.formerSlugs.includes(path));
+    return moved ? `/p/${moved.slug}` : false;
+  }
+
   async product(slug: string) {
     const { catalog, product } = await this.find(slug);
     return toDetail(catalog, priceAt(catalog, product, new Date()));

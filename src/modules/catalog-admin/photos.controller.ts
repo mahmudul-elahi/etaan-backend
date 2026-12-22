@@ -1,14 +1,44 @@
-import { Body, Get, HttpCode, Param, Post, Put } from '@nestjs/common';
+import {
+  Body,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Req,
+  Res,
+  StreamableFile,
+} from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
+import { raw, type Request, type Response } from 'express';
 import type { z } from 'zod';
+import { FromBrowser, type Browser } from '../../core/store-api/browser.js';
 import { StoreController } from '../../core/store-api/store-controller.decorator.js';
+import { StoreError } from '../../core/store-api/store-error.js';
 import { StoreInput } from '../../core/store-api/store-input.pipe.js';
 import { StaffCan } from '../staff/staff.guard.js';
+import { IMMUTABLE } from '../media/media-storage.js';
 import {
+  MAX_BYTES,
   PhotoUploadsService,
   uploadBytesSchema,
   uploadRequestSchema,
 } from './photo-uploads.service.js';
+import { PHOTO_TYPE } from './product-photos.js';
+
+const photoBytes = raw({ type: PHOTO_TYPE, limit: MAX_BYTES });
+
+/** The photo itself as the body. Read only here, after the guards: nobody else's 3 MB count. */
+async function bytesIn(request: Request, response: Response) {
+  await new Promise<void>((resolve, reject) => {
+    photoBytes(request, response, (error?: unknown) =>
+      error ? reject(error as Error) : resolve(),
+    );
+  }).catch(() => undefined);
+  const body: unknown = request.body;
+  if (Buffer.isBuffer(body) && body.length > 0) return body;
+  throw new StoreError(422, 'VALIDATION_FAILED', 'Send one WebP photo.');
+}
 
 @StoreController('', 'Product photos')
 export class PhotosController {
@@ -28,12 +58,22 @@ export class PhotosController {
   @Put('admin/media/:id/upload')
   @HttpCode(204)
   @StaffCan('products.edit')
-  @ApiOperation({ summary: 'Step 2: send its bytes (base64)' })
+  @ApiOperation({
+    summary: 'Step 2: send its bytes (as they are, or as base64 in JSON)',
+  })
   async receive(
     @Param('id') id: string,
-    @Body(new StoreInput(uploadBytesSchema)) body: { data: string },
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+    @FromBrowser() browser: Browser | null,
   ) {
-    await this.photos.receive(id, body.data);
+    const bytes = browser
+      ? await bytesIn(request, response)
+      : Buffer.from(
+          new StoreInput(uploadBytesSchema).transform(request.body).data,
+          'base64',
+        );
+    await this.photos.receive(id, bytes);
   }
 
   @Post('admin/media/:id/confirm')
@@ -45,8 +85,16 @@ export class PhotosController {
   }
 
   @Get('media/:id')
-  @ApiOperation({ summary: 'The bytes of a photo (base64)' })
-  read(@Param('id') id: string) {
-    return this.photos.read(id);
+  @ApiOperation({ summary: 'A photo: the file, or as base64 in JSON' })
+  async read(
+    @Param('id') id: string,
+    @FromBrowser() browser: Browser | null,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const bytes = await this.photos.read(id);
+    if (!browser)
+      return { contentType: PHOTO_TYPE, data: bytes.toString('base64') };
+    response.setHeader('Cache-Control', IMMUTABLE);
+    return new StreamableFile(bytes, { type: PHOTO_TYPE });
   }
 }

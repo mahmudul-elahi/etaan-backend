@@ -8,6 +8,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOperation } from '@nestjs/swagger';
+import { LimitBrowsers, LIMITS } from '../../core/store-api/browser-limits.js';
 import { StoreController } from '../../core/store-api/store-controller.decorator.js';
 import { unauthenticated } from '../../core/store-api/store-error.js';
 import { StoreInput } from '../../core/store-api/store-input.pipe.js';
@@ -46,6 +47,7 @@ export class OrdersController {
   }
 
   @Post('track')
+  @LimitBrowsers(LIMITS.trackOrder)
   @HttpCode(200)
   @ApiOperation({ summary: 'Where a parcel is, by order number and phone' })
   track(@Body(new StoreInput(trackSchema)) body: Track) {
@@ -53,6 +55,7 @@ export class OrdersController {
   }
 
   @Post('claim')
+  @LimitBrowsers(LIMITS.claimOrder)
   @HttpCode(200)
   @UseGuards(ShopperGuard)
   @ApiBearerAuth()

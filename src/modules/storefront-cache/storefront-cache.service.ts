@@ -11,9 +11,8 @@ import {
 } from './storefront-cache.js';
 
 /**
- * Tells the storefront which cached pages are out of date. The storefront also does this itself
- * after a change made in its console; this covers the times it doesn't hear the answer. Does
- * nothing without STOREFRONT_URL and REVALIDATE_SECRET.
+ * Tells the storefront which cached pages are out of date: nobody else does, since browsers make
+ * their changes here. Does nothing without STOREFRONT_URL and REVALIDATE_SECRET.
  */
 @Injectable()
 export class StorefrontCacheService {

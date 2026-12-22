@@ -6,7 +6,7 @@ import type { App } from 'supertest/types.js';
 import { AppModule } from '@src/app.module.js';
 import { configureApp } from '@src/core/config/app.setup.js';
 import { createOpenApiDocument } from '@src/core/config/swagger.setup.js';
-import { isStoreUrl } from '@src/core/store-api/store-controller.decorator.js';
+import { isStoreUrl } from '@src/core/store-api/store-url.js';
 
 // ConfigModule reads the environment when app.module is imported, so set it before the imports run.
 const KEY = vi.hoisted(() => {

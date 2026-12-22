@@ -8,7 +8,7 @@ import { PrismaService } from '../../core/database/prisma.service.js';
 import { RedisService } from '../../core/redis/redis.service.js';
 import { rateLimited, StoreError } from '../../core/store-api/store-error.js';
 import type { Staff } from '../../generated/prisma/client.js';
-import type { StaffLogin, StaffVerify } from './staff.schemas.js';
+import type { StaffLogin } from './staff.schemas.js';
 
 const MINUTE = 60_000;
 const CHALLENGE_TTL = 5 * MINUTE;
@@ -72,7 +72,7 @@ export class StaffLoginService {
   }
 
   /** The staff member, once the code is right. The challenge is then used up. */
-  async checkCode({ challengeId, code }: StaffVerify): Promise<Staff> {
+  async checkCode(challengeId: string, code: string): Promise<Staff> {
     const key = challengeKey(challengeId);
     const staffId = await this.redis.get(key);
     const staff = staffId
@@ -107,5 +107,5 @@ export class StaffLoginService {
 
 const challengeKey = (id: string) => `store:staff-challenge:${digest(id)}`;
 
-const challengeExpired = () =>
+export const challengeExpired = () =>
   new StoreError(401, 'CHALLENGE_EXPIRED', 'Sign in again.');
