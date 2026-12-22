@@ -1,41 +1,71 @@
 # Frontend: what is left to fix or decide
 
-Checked on 22 December 2026 against the updated handoff (`plan.md`, next to this repository) and
-`etaan-frontend` at `c089bca`. The code that goes with the updated handoff wasn't pushed yet, so
-what it says about the storefront is taken from the handoff. Paths are in `etaan-frontend`.
+Checked on 22 December 2026 against `etaan-frontend` at `f30d2eb` and its
+`docs/BACKEND-HANDOFF.md`. The storefront's own browser tests were run against this backend, with
+the shared key on. Paths are in `etaan-frontend`.
 
-The backend follows the updated handoff; there are no known differences.
+**First do [FRONTEND-NO-API-FOLDER.md](FRONTEND-NO-API-FOLDER.md)**, which removes the website's `/api`
+folders. The list below assumes it is done.
 
-## To test once the new storefront is pushed
+The backend follows the handoff; there are no known differences. The shared key, the visitor's
+address, the user agent, the size filter, codes asked for again, bulk "Change category" and photo
+uploads all work together.
 
-The handoff says these are done:
+## Bugs
 
-- the shared key (`x-storefront-key`) on every call, and the visitor's address on customer calls;
-- the browser's user agent on staff calls, for the audit log;
-- sizes in the listing filter keep their capitals (`src/lib/params/listing/parse-code-list.ts` still
-  turns them into small letters at `c089bca`, which drops the filter on category pages);
-- the newsletter form is switched off;
-- photos through `PUT /admin/media/{id}/upload` and `GET /media/{id}`.
+Both also happen with the storefront's own mock.
 
-## Worth changing
+1. **A bulk action's message can go missing.** Publish every product of a filtered list (say
+   `?status=archived`): the list is then empty, `ProductsTable` disappears, and "2 products updated."
+   goes with it, because the message is kept in `src/hooks/admin/products/use-product-bulk.ts`. The
+   products are updated. The mock hides this behind its delay: set `MOCK_LATENCY_MIN_MS=0` and
+   `MOCK_LATENCY_MAX_MS=1`, and `admin-products-bulk.spec.ts` fails about every second time. Keep the
+   message outside the table, or show it as a toast.
+2. **Refreshing a content page logs an error.** After `POST /revalidate` with `page:about`, the
+   next visit to `/about` logs `NEXT_STATIC_GEN_BAILOUT` for `/[page]`. The page still answers 200.
+   `src/app/(shop)/[page]/page.tsx` reads `params` outside `<Suspense>`; decision D-270 fixed the same
+   thing for `/p/[slug]` and `/c/[...slug]`.
 
-1. **Going back from the code screen.** A second code within 60 seconds is a 429, as the handoff
-   asks. A customer who goes back, or reloads the payment page, and asks again then reads "Too many
-   tries. Please wait a few minutes", although the code they were just sent still works. Better:
-   when a code went to this number or email less than 60 seconds ago, open the code step again
-   without asking for a new one.
-2. **Bulk "Change category" offers Boys, Girls and Baby.** Those are age groups, which the backend
-   refuses with a 422. In `src/components/pages/admin-products/ProductsData.tsx` the bulk dialogs
-   should get `options.data.editorCategories` instead of `options.data.categories`.
-3. The 4 KB body limit in `src/lib/api-proxy/read-json-body.ts` is tight for bulk actions: 100 ids
-   of about 30 characters are already over 3 KB.
+## Needed for the VPS
+
+The website and the backend will run on one VPS instead of Vercel. Some checks in the website only
+work on Vercel: the code looks at `VERCEL_ENV`, which isn't set on a VPS.
+
+3. **There is no bot check.** BotID only ran on Vercel. A check that works on any server, such as
+   Cloudflare Turnstile, needs work on both sides: the widget on the website for sending a sign-in
+   code, starting a checkout, the checkout code, placing an order and staff sign-in (with
+   `https://challenges.cloudflare.com` in `script-src` and `frame-src` in `src/config/next/csp.ts` and
+   in the admin's own policy), and the check of its answer in the backend. Until then the backend's
+   limits per address, bag and account, and its daily SMS budget, are the protection.
+4. **The checks of the settings are off.** `src/config/env-rules.ts` calls it production only when
+   `VERCEL_ENV` is `production`. On the VPS the site also starts with `MOCK_BACKEND=true`, which shows
+   the demo pages and demo staff logins, or without the shared key. Use a setting of
+   your own, such as `APP_ENV=production`, there and wherever the demo is switched on
+   (`src/lib/demo/is-demo-enabled.ts`).
+5. **The visitor's address can be faked** when nginx adds to `X-Forwarded-For` instead of replacing it:
+   `src/lib/rate-limit/client-ip.ts`, used for the staff allowlist, trusts the first address in it. The
+   nginx settings in FRONTEND-NO-API-FOLDER.md replace it. With Cloudflare in front, nginx first has
+   to restore the real address (`real_ip_header`).
+
+Website settings, when it runs directly on the VPS (not in Docker):
+
+```bash
+MOCK_BACKEND=false
+BACKEND_API_URL=http://127.0.0.1:4600/api
+SHOP_HOST=<your domain>
+NEXT_PUBLIC_SITE_URL=https://<your domain>
+STOREFRONT_API_KEY=<the same as in the backend>
+REVALIDATE_SECRET=<the same as in the backend, and not the key above>
+```
+
+The backend listens only on `127.0.0.1:4600`; it needs no address of its own in nginx. Start it before
+`npm run build`, because the build reads its pages from it. In the backend, set `STOREFRONT_URL` to
+`https://<your domain>`.
 
 ## Before launch
 
-4. **Settings the live site needs:** `STOREFRONT_API_KEY` and `REVALIDATE_SECRET` (each the same on
-   both sides, and two different values), the Upstash limits and the code budgets.
-5. **Placeholder content:** help and policy texts, size guides and product pictures are samples.
-6. **No screens yet** for staff accounts, the home page, content pages, announcements, delivery fees,
+6. **Placeholder content:** help and policy texts, size guides and product pictures are samples.
+7. **No screens yet** for staff accounts, the home page, content pages, announcements, delivery fees,
    checkout rules, flash sales, colours or size guides, nor for a product's details, care and model
    information. Staff are managed with `npm run staff` in the backend; the rest changes in the
    database.
