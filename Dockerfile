@@ -20,6 +20,11 @@ COPY --chown=node:node --from=build /app/node_modules ./node_modules
 COPY --chown=node:node --from=build /app/dist ./dist
 COPY --chown=node:node package.json prisma.config.ts ./
 COPY --chown=node:node prisma ./prisma
+# Migrations run at every start: without this, Prisma downloads its engine for this image each time,
+# and a server whose containers can't reach the internet never starts.
+ENV CHECKPOINT_DISABLE=1
+RUN DATABASE_URL=postgresql://build:build@localhost:5432/build node_modules/.bin/prisma version > /dev/null \
+  && ls node_modules/@prisma/engines/schema-engine-debian-openssl-3*
 # The seeder is TypeScript and uses the app's code: `npx prisma db seed`.
 COPY --chown=node:node --from=build /app/src ./src
 USER node
