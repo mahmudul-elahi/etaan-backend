@@ -89,13 +89,14 @@ export class PhotoUploadsService {
     this.direct = config.get('MEDIA_DIRECT_UPLOAD', { infer: true });
   }
 
-  async announce(photo: Announced) {
+  /** @param path where our route `receive` is on the shop's address */
+  async announce(photo: Announced, path: string) {
     const fileId = randomUUID();
     await this.redis.setJson(announcedKey(fileId), photo, UPLOAD_TTL);
     const mediaId = toMediaId(fileId);
     return {
       mediaId,
-      upload: await this.uploadTo(fileId, photo.bytes),
+      upload: await this.uploadTo(fileId, photo.bytes, path),
       expiresAt: new Date(Date.now() + UPLOAD_TTL).toISOString(),
     };
   }
@@ -162,12 +163,11 @@ export class PhotoUploadsService {
     return buffer(body);
   }
 
-  private async uploadTo(fileId: string, bytes: number) {
+  private async uploadTo(fileId: string, bytes: number, path: string) {
     if (!this.direct)
       return {
-        // Our own route `receive`, under the shop's address: the storage doesn't have to be
-        // reachable from browsers.
-        url: `/admin/api/media/${toMediaId(fileId)}/upload`,
+        // Not the storage's address: it doesn't have to be reachable from browsers.
+        url: `${path}/${toMediaId(fileId)}/upload`,
         method: 'PUT',
         headers: { 'Content-Type': PHOTO_TYPE },
       };

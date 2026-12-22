@@ -106,23 +106,22 @@ const envSchema = z
     OTP_EMAIL_PER_DAY: count.default(5000),
 
     // ---- Storefront ----
-    /** The storefront's address, e.g. https://etaan.com. With REVALIDATE_SECRET: catalogue changes refresh its cache. */
+    /** The storefront's address, e.g. https://etaan.com, for links in messages. */
     STOREFRONT_URL: optionalString,
-    /** Signs the cache refresh calls; the storefront has the same value. */
-    REVALIDATE_SECRET: optionalString,
     /**
      * What the storefront's server sends as `X-Storefront-Key` with every request (/api, but not /api/v1); it has
-     * the same value. Requests without one then count as a browser's and use its cookies. Until it
-     * is set, everyone counts as the storefront's server.
+     * the same value. Requests without it are refused. Until it is set, everyone counts as the storefront's server.
      */
     STOREFRONT_API_KEY: optionalString,
     /**
-     * The shop's addresses as browsers see them, comma-separated: changes a browser asks for have
-     * to come from one of these. Default: STOREFRONT_URL, and http://localhost:3000 outside production.
+     * Lets browsers on these pages (comma-separated addresses) use the storefront API without the key, with
+     * cookies; see browser.ts. Empty, as etaan-frontend needs it: only its server may call.
      */
     STOREFRONT_ORIGINS: list,
-    /** Addresses the staff console may be used from, comma-separated. Empty: any. */
+    /** With STOREFRONT_ORIGINS: addresses browsers may use the staff API from, comma-separated. Empty: any. */
     ADMIN_IP_ALLOWLIST: list,
+    /** Cash on delivery only for a phone confirmed by an SMS code. Needs an SMS account. */
+    COD_PHONE_CODE: z.stringbool().default(false),
     /** false: no new orders; everything else keeps working. */
     ORDERS_OPEN: z.stringbool().default(true),
     /** Who in the shop is emailed about new orders and a nearly used SMS budget, comma-separated. */
@@ -223,12 +222,6 @@ const envSchema = z
         path: ['STOREFRONT_API_KEY'],
         message: 'required in production with STOREFRONT_URL',
       });
-    if (env.REVALIDATE_SECRET && Buffer.byteLength(env.REVALIDATE_SECRET) < 32)
-      ctx.addIssue({
-        code: 'custom',
-        path: ['REVALIDATE_SECRET'],
-        message: 'must be at least 32 bytes',
-      });
     if (
       env.STOREFRONT_API_KEY &&
       Buffer.byteLength(env.STOREFRONT_API_KEY) < 32
@@ -237,15 +230,6 @@ const envSchema = z
         code: 'custom',
         path: ['STOREFRONT_API_KEY'],
         message: 'must be at least 32 bytes',
-      });
-    if (
-      env.STOREFRONT_API_KEY &&
-      env.STOREFRONT_API_KEY === env.REVALIDATE_SECRET
-    )
-      ctx.addIssue({
-        code: 'custom',
-        path: ['STOREFRONT_API_KEY'],
-        message: 'must differ from REVALIDATE_SECRET',
       });
     if (env.MEDIA_DIRECT_UPLOAD && env.MEDIA_DISK !== 's3')
       ctx.addIssue({
@@ -270,13 +254,9 @@ const envSchema = z
   .transform((env) => ({
     ...env,
     SWAGGER_ENABLED: env.SWAGGER_ENABLED ?? env.NODE_ENV !== 'production',
-    STOREFRONT_ORIGINS: (env.STOREFRONT_ORIGINS.length > 0
-      ? env.STOREFRONT_ORIGINS
-      : [
-          env.STOREFRONT_URL ?? '',
-          env.NODE_ENV === 'production' ? '' : 'http://localhost:3000',
-        ]
-    ).flatMap((url) => (URL.canParse(url) ? [new URL(url).origin] : [])),
+    STOREFRONT_ORIGINS: env.STOREFRONT_ORIGINS.flatMap((url) =>
+      URL.canParse(url) ? [new URL(url).origin] : [],
+    ),
     SMTP_SECURE: env.SMTP_SECURE ?? env.SMTP_PORT === 465,
     MEDIA_PUBLIC_URL: (
       env.MEDIA_PUBLIC_URL ?? `http://localhost:${env.PORT}/api/v1/public/media`

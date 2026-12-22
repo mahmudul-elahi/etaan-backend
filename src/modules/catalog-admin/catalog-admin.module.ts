@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { MediaStorageModule } from '../media/media-storage.js';
 import { StaffModule } from '../staff/staff.module.js';
-import { StorefrontCacheModule } from '../storefront-cache/storefront-cache.module.js';
 import { AdminCategoriesController } from './admin-categories.controller.js';
 import { AdminCategoriesService } from './admin-categories.service.js';
 import { AdminProductsController } from './admin-products.controller.js';
@@ -13,12 +12,7 @@ import { ProductEditorService } from './product-editor.service.js';
 
 /** What staff do with the catalogue: /api/admin products, categories and photos. */
 @Module({
-  imports: [
-    CatalogModule,
-    StaffModule,
-    StorefrontCacheModule,
-    MediaStorageModule,
-  ],
+  imports: [CatalogModule, StaffModule, MediaStorageModule],
   controllers: [
     AdminProductsController,
     AdminCategoriesController,

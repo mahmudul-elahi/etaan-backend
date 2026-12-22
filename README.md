@@ -57,7 +57,6 @@ To run both projects:
    OTP_TTL_SECONDS=600
    STOREFRONT_URL=http://localhost:3000
    STOREFRONT_API_KEY=<32 characters or more>
-   REVALIDATE_SECRET=<32 characters or more, another value>
    STAFF_DEV_CODE=246810   # development only
    ```
 
@@ -77,24 +76,13 @@ To run both projects:
    MOCK_BACKEND=false
    BACKEND_API_URL=http://localhost:4000/api
    STOREFRONT_API_KEY=<the same key>
-   REVALIDATE_SECRET=<the same secret>
    ```
 
 ### Who calls it
 
-The storefront has no API routes of its own. Two kinds of callers use this one:
+**Only the storefront's server.** It sends `STOREFRONT_API_KEY` in `X-Storefront-Key` with every call and speaks for its visitor: `Authorization`, `X-Cart-Session`, `X-Client-IP`. Every call without the right key gets a 403. This API never calls the storefront: its pages ask again by themselves, `GET /api/catalog/product-index` and `/api/catalog/categories` up to once a second, so those two have to stay fast.
 
-- **The storefront's server**, while it renders a page. It sends `STOREFRONT_API_KEY` in `X-Storefront-Key` and speaks for its visitor: `Authorization`, `X-Cart-Session`, `X-Client-IP`. A wrong key gets a 403.
-- **Visitors' browsers**, without a key, on the shop's own address: `/api/*` there is `/api/*` here, and `/admin/api/*` is `/api/admin/*`. nginx maps them on the live site, `rewrites()` in the storefront's `next.config.ts` in development. For browsers this server
-  - keeps the sign-in and the bag in cookies (`at`, `rt`, `sx`, `cart_sid`, `cart_has`; staff: `__Secure-adm_*`), so no answer holds a token,
-  - accepts changes only from the pages in `STOREFRONT_ORIGINS`,
-  - limits how often each address, bag, account and staff member may ask (`src/core/store-api/browser-limits.ts`).
-
-**Without `STOREFRONT_API_KEY` the two can't be told apart**: everyone counts as the storefront's server, cookies are ignored and nobody can sign in from a browser.
-
-After a catalogue change this server calls `POST {STOREFRONT_URL}/revalidate`, signed with `REVALIDATE_SECRET`, so the storefront reads the changed pages again.
-
-[docs/FRONTEND-NO-API-FOLDER.md](docs/FRONTEND-NO-API-FOLDER.md) has the storefront's side of this.
+The API can also serve browsers without a key, with the sign-in and the bag in cookies (`src/core/store-api/browser.ts`). `etaan-frontend` doesn't use that, and it is off while `STOREFRONT_ORIGINS` is empty.
 
 All shop data lives in PostgreSQL; the code holds none. The seeders in `prisma/seeds` add only what is missing, so they can run again at any time:
 
@@ -121,44 +109,32 @@ npm run staff -- list
 
 ### Checkout and orders
 
+- **Phone numbers** are not checked for cash on delivery while the shop has no SMS account; the limit of orders per phone still holds. With an account, `COD_PHONE_CODE=true` asks for a code first (409 `COD_OTP_REQUIRED`); the storefront needs its code screen for that.
 - **Rules** are in the database, table `SiteSetting`: `delivery` (zones, fees, days, the free-delivery amount) and `checkout` (the most a cash order may come to, orders per phone and per account in 24 hours, how long stock is held). Amounts are in poisha.
 - **Stock** is held by an open checkout for some minutes and taken when the order is placed. All of that runs one at a time (`CatalogStore.exclusive`), so a last piece is sold once. Cancelled and returned orders bring theirs back.
 - **Messages** (SMS and email to the customer when an order is confirmed, shipped or cancelled; email to `SHOP_EMAILS` about a new one) are saved with the change they are about, in `OrderMessage`, and sent by the worker. One that fails never undoes the order; `status` and `error` say what became of it. An SMS that may have arrived is not sent again.
+- **Without `ALPHA_SMS_API_KEY`** a live server sends no SMS: customers hear by email if they gave one, and asking for a code by SMS answers 503 `OTP_UNAVAILABLE`.
 - **SMS budget:** `SMS_PER_DAY` caps codes and order messages together. `SHOP_EMAILS` hears when 80% are used.
-- **Scheduled tasks** run where workers run: refreshing the shop when a flash sale starts or ends, sending messages the queue lost (every minute), removing old bags and checkouts (hourly) and product photos nothing uses after 7 days (daily). `UPKEEP_ENABLED=false` turns them off.
+- **Scheduled tasks** run where workers run: sending messages the queue lost (every minute), removing old bags and checkouts (hourly) and product photos nothing uses after 7 days (daily). `UPKEEP_ENABLED=false` turns them off.
 
 ### Product photos
 
-By default the browser sends a photo to this server (`PUT /admin/api/media/:id/upload`). With `MEDIA_DISK=s3` and `MEDIA_DIRECT_UPLOAD=true` the browser puts it in the bucket itself; that needs a bucket browsers reach over https, with CORS for `PUT` and `Content-Type` from the storefront's address (its `MEDIA_UPLOAD_ORIGIN`). When `MEDIA_PUBLIC_URL` is https, the shop shows photos straight from there (its `MEDIA_PUBLIC_ORIGIN`).
+By default the browser sends a photo to the storefront (`/media/:id/upload` there), which passes it on (`PUT /api/admin/media/:id/upload`). The shop shows it from its own `/media/:id`, which reads `GET /api/media/:id`. With `MEDIA_DISK=s3` and `MEDIA_DIRECT_UPLOAD=true` the browser puts it in the bucket itself; that needs a bucket browsers reach over https, with CORS for `PUT` and `Content-Type` from the storefront's address (its `MEDIA_UPLOAD_ORIGIN`). When `MEDIA_PUBLIC_URL` is https, the shop shows photos straight from there (its `MEDIA_PUBLIC_ORIGIN`).
 
 ### In production
 
-The storefront and this API share one address, behind nginx:
+The storefront calls this API in one of two ways:
 
-```nginx
-client_max_body_size 5m;   # product photos
+- **On the same server:** `BACKEND_API_URL=http://127.0.0.1:4600/api` in the storefront. The API then needs no address in nginx.
+- **From another server:** over https, with nginx in front of the API and `client_max_body_size 5m;` for product photos, which arrive as JSON of up to 4.3 MB.
 
-proxy_http_version 1.1;
-proxy_set_header Host $http_host;
-proxy_set_header X-Forwarded-For $remote_addr;
-proxy_set_header X-Forwarded-Proto $scheme;
-
-location /api/v1/    { return 404; }   # not part of the shop
-location /api/admin/ { return 404; }   # the console uses /admin/api/
-location /api/       { proxy_pass http://127.0.0.1:4600; }
-location /admin/api/ { proxy_pass http://127.0.0.1:4600/api/admin/; }
-location /           { proxy_pass http://127.0.0.1:3000; }
-```
-
-`X-Forwarded-For` has to be replaced, not added to: a visitor can send one too, and the limits count by it. Behind Cloudflare, nginx first restores the real address (`real_ip_header`).
-
-In this project's `.env`: `STOREFRONT_URL=https://<the shop>`, `STOREFRONT_API_KEY` and `REVALIDATE_SECRET` (two different values, the same in the storefront, and others than on the test server), and `TRUST_PROXY=loopback,uniquelocal`. `ADMIN_IP_ALLOWLIST` limits the staff API to some addresses; `ORDERS_OPEN=false` stops new orders and nothing else.
+In this project's `.env`: `STOREFRONT_URL=https://<the shop>` (for links in messages), `STOREFRONT_API_KEY` (the same in the storefront, and another than on the test server) and, behind nginx, `TRUST_PROXY=loopback,uniquelocal`. `ORDERS_OPEN=false` stops new orders and nothing else.
 
 After the first deployment, seed the shop once: `docker compose -f docker-compose.prod.yml exec api npx prisma db seed` (no demo data there). Content pages answer 404 until their texts are in the database.
 
 A **test server** is the same deployment with its own `.env`: `NODE_ENV=development` (the seeder then adds the demo data), `STAFF_DEV_CODE` for the staff's second step, and no `ALPHA_SMS_API_KEY` or `SMTP_HOST`, so messages and their codes are printed to the log instead of sent: `docker compose -f docker-compose.prod.yml logs -f api worker`.
 
-[docs/FRONTEND-FIXES.md](docs/FRONTEND-FIXES.md) lists what the storefront still needs.
+[docs/FRONTEND-REPLY.md](docs/FRONTEND-REPLY.md) answers the storefront's handoff, and [docs/FRONTEND-FIXES.md](docs/FRONTEND-FIXES.md) lists what the storefront still needs.
 
 ## Run tests
 

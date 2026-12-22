@@ -8,8 +8,6 @@ import {
   changedFields,
   type Actor,
 } from '../staff/audit.service.js';
-import { StorefrontCacheService } from '../storefront-cache/storefront-cache.service.js';
-import { PAGE_SEO_TAG } from '../storefront-cache/storefront-cache.js';
 import {
   SEO_PAGES,
   type PageSeoInput,
@@ -34,7 +32,6 @@ export class PageSeoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly storefront: StorefrontCacheService,
   ) {}
 
   /** What the shop uses: only the pages with a text of their own. */
@@ -117,7 +114,6 @@ export class PageSeoService {
       });
       return tx.pageSeo.findUniqueOrThrow({ where: { id } });
     });
-    await this.storefront.refresh([PAGE_SEO_TAG]);
     return toAnswer(id, saved);
   }
 }

@@ -21,13 +21,11 @@ import { OrderMessagesService } from '../orders/order-messages.service.js';
 import { OrdersService } from '../orders/orders.service.js';
 import { ownerOf, type Shopper } from '../store-auth/shopper.guard.js';
 import { StoreOtpService } from '../store-auth/store-otp.service.js';
-import { StorefrontCacheService } from '../storefront-cache/storefront-cache.service.js';
-import { stockTags } from '../storefront-cache/storefront-cache.js';
 import {
   addressIn,
   amountsOf,
   checkoutRows,
-  isPhoneConfirmed,
+  needsPhoneCode,
   toSession,
   type CheckoutRules,
   type FullCheckout,
@@ -68,7 +66,6 @@ export class CheckoutService {
     private readonly orders: OrdersService,
     private readonly messages: OrderMessagesService,
     private readonly otp: StoreOtpService,
-    private readonly storefront: StorefrontCacheService,
   ) {}
 
   /** Holds what is in the bag now. Whoever has an open checkout goes on with that one. */
@@ -153,7 +150,7 @@ export class CheckoutService {
       const checkout = await this.findOpen(step.tx, shopper, id);
       if (!addressIn(checkout)) throw incomplete();
       if (!isWithinCodLimit(checkout, step.rules)) throw codLimit();
-      if (!isPhoneConfirmed(checkout, shopper.user)) throw confirmPhone();
+      if (needsPhoneCode(checkout, shopper.user)) throw confirmPhone();
       return this.show(
         step,
         await this.finish(step, checkout, { paymentMethod: method }),
@@ -173,7 +170,7 @@ export class CheckoutService {
     const result = await this.step(shopper, async (step) => {
       const { tx, catalog, rules, now } = step;
       const checkout = await this.find(tx, shopper, id);
-      if (checkout.order) return { orderId: checkout.order.id, sold: [] };
+      if (checkout.order) return { orderId: checkout.order.id, isNew: false };
       if (checkout.status === 'placed') throw notFound('Not found.');
       if (!idempotencyKey)
         throw new StoreError(
@@ -184,7 +181,7 @@ export class CheckoutService {
       const address = addressIn(checkout);
       const { paymentMethod } = checkout;
       if (!address || !paymentMethod) throw incomplete();
-      if (!isPhoneConfirmed(checkout, shopper.user)) throw confirmPhone();
+      if (needsPhoneCode(checkout, shopper.user)) throw confirmPhone();
 
       const userId = shopper.user?.id ?? checkout.userId;
       await assertUnderLimits(tx, rules, address.phone, userId, now);
@@ -231,19 +228,13 @@ export class CheckoutService {
         data: { status: 'placed', userId },
       });
       await this.cart.removeOrdered(tx, ownerOf(shopper), lines);
-      return {
-        orderId: order.id,
-        sold: lines.map(({ productId }) => productId),
-      };
+      return { orderId: order.id, isNew: true };
     });
 
     if (result === 'price changed')
       throw conflict('PRICE_CHANGED', 'Some prices have changed.');
-    const { orderId, sold } = result;
-    if (sold.length > 0) {
-      await this.messages.send(orderId);
-      await this.storefront.refresh(sold.flatMap(stockTags));
-    }
+    const { orderId, isNew } = result;
+    if (isNew) await this.messages.send(orderId);
     return { orderId };
   }
 

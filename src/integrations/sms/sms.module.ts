@@ -5,6 +5,7 @@ import { RedisService } from '../../core/redis/redis.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { AlphaSmsSender } from './alpha-sms.sender.js';
 import { ConsoleSmsSender } from './console-sms.sender.js';
+import { NoSmsSender } from './no-sms.sender.js';
 import { SmsBudget } from './sms-budget.js';
 import { SmsSender } from './sms-sender.js';
 
@@ -12,8 +13,8 @@ import { SmsSender } from './sms-sender.js';
 export const SMS_GATEWAY = Symbol('SMS_GATEWAY');
 
 /**
- * Provides `SmsSender`: Alpha SMS when ALPHA_SMS_API_KEY is set, otherwise (outside
- * production only) a sender that just logs the message. Both within the daily budget.
+ * Provides `SmsSender`: Alpha SMS when ALPHA_SMS_API_KEY is set. Without it messages are printed to
+ * the log, but in production none are sent at all: whoever reads the log could sign in as anyone.
  */
 @Global()
 @Module({
@@ -30,8 +31,10 @@ export const SMS_GATEWAY = Symbol('SMS_GATEWAY');
           });
         }
         if (config.get('NODE_ENV', { infer: true }) === 'production') {
-          // Logging codes in production would let anyone with log access sign in as anyone.
-          throw new Error('ALPHA_SMS_API_KEY is required in production');
+          new Logger('SmsModule').warn(
+            'ALPHA_SMS_API_KEY is not set: no SMS are sent',
+          );
+          return new NoSmsSender();
         }
         new Logger('SmsModule').warn(
           'ALPHA_SMS_API_KEY is not set: SMS messages are printed to the log, not sent',

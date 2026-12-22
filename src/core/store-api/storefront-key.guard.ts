@@ -17,8 +17,8 @@ export function isFromStorefront(request: Request): boolean {
 }
 
 /**
- * Who may use the storefront API: the storefront's server, with STOREFRONT_API_KEY, and browsers
- * that are on the shop's own pages (see browser.ts).
+ * Who may use the storefront API: the storefront's server, with STOREFRONT_API_KEY. With
+ * STOREFRONT_ORIGINS also browsers that are on the shop's own pages (see browser.ts).
  */
 @Injectable()
 export class StorefrontKeyGuard implements CanActivate {

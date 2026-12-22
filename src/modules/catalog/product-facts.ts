@@ -97,8 +97,8 @@ export function priceAt(
   };
 }
 
-/** Where the storefront serves an uploaded photo from (GET /api/media/:id behind it). */
-const PROXY_PATH = '/api/media';
+/** Where the storefront serves an uploaded photo from; it reads it from our GET /api/media/:id. */
+const PROXY_PATH = '/media';
 
 /**
  * A photo's address: on the public photo host (MEDIA_PUBLIC_URL) when there is one, else through

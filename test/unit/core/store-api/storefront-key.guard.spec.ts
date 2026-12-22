@@ -51,8 +51,16 @@ describe('StorefrontKeyGuard', () => {
       );
   });
 
-  it("takes a browser's changes only from the shop's pages", () => {
+  it('refuses browsers, even on the shop itself', () => {
     configure({ STOREFRONT_API_KEY: KEY, STOREFRONT_URL: SHOP });
+    expect(() => ask()).toThrow('Unknown caller.');
+    expect(() => ask({ origin: SHOP }, { method: 'POST' })).toThrow(
+      'Unknown caller.',
+    );
+  });
+
+  it("with STOREFRONT_ORIGINS takes a browser's changes from these pages", () => {
+    configure({ STOREFRONT_API_KEY: KEY, STOREFRONT_ORIGINS: SHOP });
     const post = (headers: Record<string, string>) => () =>
       ask(headers, { method: 'POST' });
     expect(ask()).toBe(true);
@@ -68,6 +76,7 @@ describe('StorefrontKeyGuard', () => {
   it('hides the staff API from other addresses than the allowed ones', () => {
     configure({
       STOREFRONT_API_KEY: KEY,
+      STOREFRONT_ORIGINS: SHOP,
       ADMIN_IP_ALLOWLIST: '10.0.0.1, 10.0.0.2',
     });
     const url = '/api/admin/orders';
@@ -78,27 +87,20 @@ describe('StorefrontKeyGuard', () => {
 });
 
 describe('The settings of the storefront', () => {
-  it('refuse a key that is easy to guess or used twice', () => {
+  it('refuse a key that is easy to guess', () => {
     expect(() => configure({ STOREFRONT_API_KEY: 'short' })).toThrow(
       'STOREFRONT_API_KEY',
     );
-    expect(() =>
-      configure({ STOREFRONT_API_KEY: KEY, REVALIDATE_SECRET: KEY }),
-    ).toThrow('must differ');
   });
 
   it('need a key on the live site', () => {
     const live = { NODE_ENV: 'production', STOREFRONT_URL: SHOP };
     expect(() => configure(live)).toThrow('required in production');
-    expect(
-      configure({ ...live, STOREFRONT_API_KEY: KEY }).STOREFRONT_ORIGINS,
-    ).toEqual([SHOP]);
+    expect(() => configure({ ...live, STOREFRONT_API_KEY: KEY })).not.toThrow();
   });
 
-  it('know the shop by STOREFRONT_ORIGINS, else by its URL and localhost', () => {
-    expect(
-      configure({ STOREFRONT_URL: `${SHOP}/` }).STOREFRONT_ORIGINS,
-    ).toEqual([SHOP, 'http://localhost:3000']);
+  it('read STOREFRONT_ORIGINS as addresses, and are closed without it', () => {
+    expect(configure({ STOREFRONT_URL: SHOP }).STOREFRONT_ORIGINS).toEqual([]);
     expect(
       configure({ STOREFRONT_ORIGINS: `${SHOP}, https://www.shop.test/` })
         .STOREFRONT_ORIGINS,

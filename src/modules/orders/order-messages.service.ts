@@ -31,6 +31,7 @@ export class OrderMessagesService {
   private readonly logger = new Logger(OrderMessagesService.name);
   private readonly storefront: string | undefined;
   private readonly shop: string[];
+  private readonly bySms: boolean;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -40,19 +41,27 @@ export class OrderMessagesService {
   ) {
     this.storefront = config.get('STOREFRONT_URL', { infer: true });
     this.shop = config.get('SHOP_EMAILS', { infer: true });
+    // Outside production they go to the log.
+    this.bySms =
+      config.get('NODE_ENV', { infer: true }) !== 'production' ||
+      Boolean(config.get('ALPHA_SMS_API_KEY', { infer: true }));
   }
 
-  /** Tells the customer by SMS, and by email when they gave one. */
+  /** Tells the customer by SMS (when the shop has an account for it), and by email when they gave one. */
   async writeNews(tx: Prisma.TransactionClient, news: OrderNews, order: Order) {
     const mail = newsEmail(news, order, this.storefront);
     await tx.orderMessage.createMany({
       data: [
-        {
-          orderId: order.id,
-          channel: 'sms',
-          recipient: order.phone,
-          text: newsSms(news, order, this.storefront),
-        },
+        ...(this.bySms
+          ? [
+              {
+                orderId: order.id,
+                channel: 'sms' as const,
+                recipient: order.phone,
+                text: newsSms(news, order, this.storefront),
+              },
+            ]
+          : []),
         ...(order.email
           ? [
               {

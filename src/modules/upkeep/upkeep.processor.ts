@@ -17,7 +17,6 @@ const MINUTE = 60_000;
 
 /** How often each task runs. The queue runs it once each time, however many workers there are. */
 const TASKS = {
-  'flash-sales': MINUTE,
   messages: MINUTE,
   bags: 60 * MINUTE,
   photos: DAY,
@@ -41,6 +40,9 @@ export class UpkeepProcessor
 
   async onApplicationBootstrap(): Promise<void> {
     if (!this.config.get('UPKEEP_ENABLED', { infer: true })) return;
+    // Redis keeps the schedule of a task that an update took away.
+    for (const { key } of await this.queue.getJobSchedulers())
+      if (!(key in TASKS)) await this.queue.removeJobScheduler(key);
     for (const [task, every] of Object.entries(TASKS))
       await this.queue.upsertJobScheduler(
         task,
@@ -54,8 +56,6 @@ export class UpkeepProcessor
 
   async process(job: Job): Promise<void> {
     switch (job.name as Task) {
-      case 'flash-sales':
-        return this.upkeep.refreshFlashSales();
       case 'messages':
         return this.upkeep.sendForgottenMessages();
       case 'bags':

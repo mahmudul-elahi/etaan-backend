@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { StaffModule } from '../staff/staff.module.js';
-import { StorefrontCacheModule } from '../storefront-cache/storefront-cache.module.js';
 import { ContentController } from './content.controller.js';
 import { ContentService } from './content.service.js';
 import { NewsletterService } from './newsletter.service.js';
@@ -14,7 +13,7 @@ import { ShopSettingsService } from './shop-settings.service.js';
  * and newsletter. ShopSettingsService gives other features the shop's fees and rules.
  */
 @Module({
-  imports: [CatalogModule, StaffModule, StorefrontCacheModule],
+  imports: [CatalogModule, StaffModule],
   controllers: [ContentController, PageSeoController],
   providers: [
     ContentService,

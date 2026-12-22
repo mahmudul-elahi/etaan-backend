@@ -1,19 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDisk, type StorageDisk } from '@nestjs/storage';
 import { PrismaService } from '../../core/database/prisma.service.js';
-import { RedisService } from '../../core/redis/redis.service.js';
 import { DAY } from '../../core/time/dhaka-day.js';
 import { toMediaId } from '../media/media-id.js';
 import { MediaFilesService } from '../media/media-files.service.js';
 import { MEDIA_DISK, PENDING_PREFIX } from '../media/media-storage.js';
 import { OrderMessagesService } from '../orders/order-messages.service.js';
-import { StorefrontCacheService } from '../storefront-cache/storefront-cache.service.js';
-import { priceTags } from '../storefront-cache/storefront-cache.js';
 
 const MINUTE = 60_000;
-const SALES_SEEN = 'upkeep:flash-sales-seen';
-/** Further back than this, the storefront's pages have run out by themselves. */
-const LONGEST_LOOK_BACK = DAY;
 
 const OPEN_CHECKOUTS_KEPT = DAY;
 /** The order page is what people come back to; a retry of "place order" comes within minutes. */
@@ -31,30 +25,10 @@ export class UpkeepService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly redis: RedisService,
-    private readonly storefront: StorefrontCacheService,
     private readonly messages: OrderMessagesService,
     private readonly files: MediaFilesService,
     @InjectDisk(MEDIA_DISK) private readonly disk: StorageDisk,
   ) {}
-
-  /** A flash sale that began or ended since the last look: the shop's cached prices are wrong. */
-  async refreshFlashSales(): Promise<void> {
-    const now = Date.now();
-    const seen = Number(await this.redis.get(SALES_SEEN)) || now - 5 * MINUTE;
-    const since = {
-      gt: new Date(Math.max(seen, now - LONGEST_LOOK_BACK)),
-      lte: new Date(now),
-    };
-    const items = await this.prisma.flashSaleItem.findMany({
-      where: { flashSale: { OR: [{ startsAt: since }, { endsAt: since }] } },
-      select: { productId: true },
-    });
-    await this.storefront.refresh(
-      items.flatMap(({ productId }) => priceTags(productId)),
-    );
-    await this.redis.set(SALES_SEEN, String(now), 2 * LONGEST_LOOK_BACK);
-  }
 
   /** Order messages the queue lost: Redis was down, or a server stopped in the middle. */
   async sendForgottenMessages(): Promise<void> {

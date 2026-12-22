@@ -12,6 +12,7 @@ import { isStoreUrl } from '@src/core/store-api/store-url.js';
 const KEY = vi.hoisted(() => {
   const key = 'e2e-storefront-key-'.padEnd(40, 'k');
   process.env.STOREFRONT_API_KEY = key;
+  process.env.STOREFRONT_ORIGINS = '';
   return key;
 });
 
@@ -42,13 +43,17 @@ describe('With STOREFRONT_API_KEY set (e2e)', () => {
     expect(routes.length).toBeGreaterThan(50);
 
     const allowed = [];
-    for (const { method, path } of routes) {
-      const { status, body } = await request(app.getHttpServer())
-        [method](path)
-        .set('x-storefront-key', `${KEY}x`);
-      if (status !== 403 || body.error?.code !== 'FORBIDDEN')
-        allowed.push(`${method} ${path}: ${status}`);
-    }
+    for (const { method, path } of routes)
+      for (const headers of [
+        { 'x-storefront-key': `${KEY}x` },
+        { origin: 'http://localhost:3000' },
+      ]) {
+        const { status, body } = await request(app.getHttpServer())
+          [method](path)
+          .set(headers);
+        if (status !== 403 || body.error?.code !== 'FORBIDDEN')
+          allowed.push(`${method} ${path}: ${status}`);
+      }
     expect(allowed).toEqual([]);
   });
 

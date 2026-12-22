@@ -14,8 +14,6 @@ import {
   changedFields,
   type Actor,
 } from '../staff/audit.service.js';
-import { StorefrontCacheService } from '../storefront-cache/storefront-cache.service.js';
-import { categoryTags } from '../storefront-cache/storefront-cache.js';
 import { categoryLabel } from './admin-product-views.js';
 import type {
   CategoryCreate,
@@ -100,7 +98,6 @@ export class AdminCategoriesService {
   constructor(
     private readonly store: CatalogStore,
     private readonly audit: AuditService,
-    private readonly storefront: StorefrontCacheService,
   ) {}
 
   /** The tree as rows, and what a new category can be put under. */
@@ -167,7 +164,6 @@ export class AdminCategoriesService {
         entity: asEntity(created),
       });
     });
-    await this.storefront.refresh(categoryTags(path));
     return this.detail(path);
   }
 
@@ -216,16 +212,12 @@ export class AdminCategoriesService {
         changes: changedFields(AUDITED, before, after),
       });
     });
-    await this.storefront.refresh([
-      ...categoryTags(path),
-      ...categoryTags(newPath),
-    ]);
     return this.detail(newPath);
   }
 
   /** Swaps a category with its neighbour in the same group; at the edge nothing happens. */
   async move({ id, direction }: CategoryMove, actor: Actor): Promise<void> {
-    const moved = await this.store.write(async (tx) => {
+    await this.store.write(async (tx) => {
       const tree = await readTree(tx);
       const category = tree.categoryByPath.get(id);
       if (!category) throw categoryNotFound();
@@ -235,7 +227,7 @@ export class AdminCategoriesService {
       );
       const at = siblings.indexOf(category);
       const neighbour = siblings[direction === 'up' ? at - 1 : at + 1];
-      if (!neighbour) return false;
+      if (!neighbour) return;
       await tx.category.update({
         where: { path: id },
         data: { position: neighbour.position },
@@ -249,9 +241,7 @@ export class AdminCategoriesService {
         entity: asEntity(category),
         changes: [{ field: 'order', before: null, after: direction }],
       });
-      return true;
     });
-    if (moved) await this.storefront.refresh(categoryTags(id));
   }
 
   async remove(path: string, actor: Actor): Promise<void> {
@@ -278,7 +268,6 @@ export class AdminCategoriesService {
         entity: asEntity(category),
       });
     });
-    await this.storefront.refresh(categoryTags(path));
   }
 }
 

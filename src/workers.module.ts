@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { MailWorkerModule } from './integrations/mail/mail-worker.module.js';
 import { MediaWorkerModule } from './modules/media/media-worker.module.js';
 import { OrdersWorkerModule } from './modules/orders/orders-worker.module.js';
-import { StorefrontCacheWorkerModule } from './modules/storefront-cache/storefront-cache-worker.module.js';
 import { UpkeepWorkerModule } from './modules/upkeep/upkeep-worker.module.js';
 
 /**
@@ -15,7 +14,6 @@ import { UpkeepWorkerModule } from './modules/upkeep/upkeep-worker.module.js';
     MailWorkerModule,
     MediaWorkerModule,
     OrdersWorkerModule,
-    StorefrontCacheWorkerModule,
     UpkeepWorkerModule,
   ],
 })

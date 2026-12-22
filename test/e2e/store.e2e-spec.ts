@@ -392,7 +392,8 @@ describe('Storefront API (e2e)', () => {
           height,
         },
       });
-      const { mediaId } = announced.data as { mediaId: string };
+      const { mediaId, upload: target } = announced.data;
+      expect(target.url).toBe(`/media/${mediaId}/upload`);
       mediaIds.push(mediaId);
       const confirm = () =>
         call('post', `/admin/media/${mediaId}/confirm`, { token: owner });
@@ -524,7 +525,7 @@ describe('Storefront API (e2e)', () => {
       const published = await save({ version: 1 });
       expect(published.data).toMatchObject({ version: 2, deletable: false });
       const live = await call('get', `/catalog/products/${slug}`);
-      expect(live.data.colours[1].images[0].src).toBe(`/api/media/${navy}`);
+      expect(live.data.colours[1].images[0].src).toBe(`/media/${navy}`);
 
       // Three saves of the same version: one wins.
       const saves = await Promise.all(

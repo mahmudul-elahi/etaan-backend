@@ -4,7 +4,6 @@ import { CatalogModule } from '../catalog/catalog.module.js';
 import { ContentModule } from '../content/content.module.js';
 import { StaffModule } from '../staff/staff.module.js';
 import { StoreAuthModule } from '../store-auth/store-auth.module.js';
-import { StorefrontCacheModule } from '../storefront-cache/storefront-cache.module.js';
 import { AdminOrdersController } from './admin-orders.controller.js';
 import { AdminOrdersService } from './admin-orders.service.js';
 import {
@@ -26,7 +25,6 @@ import { OrdersService } from './orders.service.js';
     ContentModule,
     StaffModule,
     StoreAuthModule,
-    StorefrontCacheModule,
   ],
   controllers: [OrdersController, AdminOrdersController],
   providers: [

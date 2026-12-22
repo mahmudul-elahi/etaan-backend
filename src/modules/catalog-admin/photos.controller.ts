@@ -51,8 +51,10 @@ export class PhotosController {
   announce(
     @Body(new StoreInput(uploadRequestSchema))
     body: z.output<typeof uploadRequestSchema>,
+    @FromBrowser() browser: Browser | null,
   ) {
-    return this.photos.announce(body);
+    // Where the caller's own pages send it: the storefront passes it on to `receive` below.
+    return this.photos.announce(body, browser ? '/admin/api/media' : '/media');
   }
 
   @Put('admin/media/:id/upload')

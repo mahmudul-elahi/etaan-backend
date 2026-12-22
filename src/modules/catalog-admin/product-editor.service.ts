@@ -20,11 +20,6 @@ import {
   type Actor,
   type AuditRecord,
 } from '../staff/audit.service.js';
-import { StorefrontCacheService } from '../storefront-cache/storefront-cache.service.js';
-import {
-  productTags,
-  stockTags,
-} from '../storefront-cache/storefront-cache.js';
 import {
   categoryLabel,
   isDeletable,
@@ -95,7 +90,6 @@ export class ProductEditorService {
   constructor(
     private readonly store: CatalogStore,
     private readonly audit: AuditService,
-    private readonly storefront: StorefrontCacheService,
   ) {}
 
   async create(input: ProductInput, actor: Actor) {
@@ -125,12 +119,11 @@ export class ProductEditorService {
       });
       return created;
     });
-    await this.storefront.refresh(productTags(product));
     return toAdminDetail(product);
   }
 
   async update(id: string, { version, ...input }: ProductUpdate, actor: Actor) {
-    const { before, after } = await this.store.write(async (tx) => {
+    const product = await this.store.write(async (tx) => {
       const before = await load(tx, id);
       const options = await readOptions(tx);
       const sizeSet = checkChoices(
@@ -168,14 +161,13 @@ export class ProductEditorService {
         entity: asEntity(after),
         changes: changedFields(AUDITED, auditView(before), auditView(after)),
       });
-      return { before, after };
+      return after;
     });
-    await this.storefront.refresh(productTags(after, before.slug));
-    return toAdminDetail(after);
+    return toAdminDetail(product);
   }
 
   async remove(id: string, actor: Actor): Promise<void> {
-    const product = await this.store.write(async (tx) => {
+    await this.store.write(async (tx) => {
       const product = await load(tx, id);
       if (!isDeletable(product))
         throw new StoreError(
@@ -189,9 +181,7 @@ export class ProductEditorService {
         action: 'deleted',
         entity: asEntity(product),
       });
-      return product;
     });
-    await this.storefront.refresh(productTags(product));
   }
 
   /** A draft with everything but the stock, the address and the history of the original. */
@@ -236,7 +226,6 @@ export class ProductEditorService {
       });
       return created;
     });
-    await this.storefront.refresh(productTags(copy));
     return toAdminDetail(copy);
   }
 
@@ -308,9 +297,6 @@ export class ProductEditorService {
       await this.audit.write(tx, actor, ...records);
       return updated;
     });
-    await this.storefront.refresh(
-      changed.flatMap((product) => productTags(product)),
-    );
     return { updated: changed };
   }
 
@@ -349,7 +335,6 @@ export class ProductEditorService {
       });
       return load(tx, id);
     });
-    await this.storefront.refresh(stockTags(id));
     return { stock: stockLines(product) };
   }
 }

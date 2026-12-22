@@ -15,8 +15,6 @@ import { ShopSettingsService } from '../content/shop-settings.service.js';
 import { AuditService, type AuditRecord } from '../staff/audit.service.js';
 import { permissionsOf } from '../staff/permissions.js';
 import type { SignedInStaff } from '../staff/staff.guard.js';
-import { StorefrontCacheService } from '../storefront-cache/storefront-cache.service.js';
-import { stockTags } from '../storefront-cache/storefront-cache.js';
 import { deliveryFee, deliveryTo } from './delivery.js';
 import { OrderMessagesService } from './order-messages.service.js';
 import {
@@ -64,7 +62,6 @@ export class AdminOrdersService {
     private readonly settings: ShopSettingsService,
     private readonly audit: AuditService,
     private readonly messages: OrderMessagesService,
-    private readonly storefront: StorefrontCacheService,
   ) {}
 
   async list({ page, ...filters }: AdminOrderList) {
@@ -168,10 +165,6 @@ export class AdminOrdersService {
     if (!moved)
       throw conflict('INVALID_TRANSITION', 'This step is not possible now.');
     await this.messages.send(id);
-    if (bringsStockBack(to))
-      await this.storefront.refresh(
-        moved.lines.flatMap((line) => stockTags(line.productId)),
-      );
     return this.one(id);
   }
 

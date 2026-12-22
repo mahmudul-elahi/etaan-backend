@@ -17,6 +17,7 @@ import {
   SmsDeliveryError,
   SmsSender,
 } from '@src/integrations/sms/sms-sender.js';
+import { env } from '@src/core/config/env.validation.js';
 import { OtpSender } from '@src/modules/auth/otp/otp-sender.js';
 import { hashSession } from '@src/modules/store-auth/shopper.guard.js';
 import { ShopSettingsService } from '@src/modules/content/shop-settings.service.js';
@@ -86,7 +87,7 @@ class Device {
   }
 
   /** The bag's checkout, up to the last screen. */
-  async toReview(phone: string, codes: Map<string, string>, district = DHAKA) {
+  async toReview(phone: string, district = DHAKA) {
     const next = async (method: Method, path: string, body?: object) => {
       const { status, data, error } = await this.call(method, path, body);
       expect({ path, status, error }).toEqual({ path, status: 200 });
@@ -95,9 +96,6 @@ class Device {
     const { id } = await next('post', '/checkout/sessions');
     const path = `/checkout/${id}`;
     await next('put', `${path}/address`, addressOf(phone, district));
-    await next('post', `${path}/phone-code`);
-    const code = codes.get(phone);
-    await next('post', `${path}/phone-code/verify`, { code });
     const { step } = await next('put', `${path}/payment-method`, {
       method: 'cod',
     });
@@ -229,11 +227,7 @@ describe('Bag, checkout and orders (e2e)', () => {
     const phone = newPhone();
     const skuId = options.skuId ?? (await newSku(20)).skuId;
     await device.add(skuId, options.qty);
-    const checkoutId = await device.toReview(
-      phone,
-      otp.codes,
-      options.district,
-    );
+    const checkoutId = await device.toReview(phone, options.district);
     const placed = await device.place(checkoutId);
     expect(placed.status).toBe(200);
     return { id: placed.data.orderId as string, device, phone, checkoutId };
@@ -409,7 +403,7 @@ describe('Bag, checkout and orders (e2e)', () => {
       const device = newDevice();
       const phone = newPhone();
       await device.add(skuId, 2);
-      const id = await device.toReview(phone, otp.codes);
+      const id = await device.toReview(phone);
       const answers = await Promise.all([
         device.place(id, 'key-1'.padEnd(20, '0')),
         device.place(id, 'key-2'.padEnd(20, '0')),
@@ -454,7 +448,7 @@ describe('Bag, checkout and orders (e2e)', () => {
         if (status !== 200) expect(error?.code).toBe('OUT_OF_STOCK');
 
       const winner = buyers[starts.findIndex(({ status }) => status === 200)]!;
-      const id = await winner.toReview(newPhone(), otp.codes);
+      const id = await winner.toReview(newPhone());
       expect((await winner.place(id)).status).toBe(200);
       expect(await left(productId)).toBe(0);
       const late = await buyers
@@ -468,12 +462,12 @@ describe('Bag, checkout and orders (e2e)', () => {
       const [slow, quick] = [newDevice(), newDevice()];
       await slow.add(skuId);
       await quick.add(skuId);
-      const slowId = await slow.toReview(newPhone(), otp.codes);
+      const slowId = await slow.toReview(newPhone());
       await prisma.checkout.update({
         where: { id: slowId },
         data: { heldUntil: new Date(Date.now() - 1_000) },
       });
-      const quickId = await quick.toReview(newPhone(), otp.codes);
+      const quickId = await quick.toReview(newPhone());
       expect((await slow.place(slowId)).error?.code).toBe(
         'RESERVATION_EXPIRED',
       );
@@ -485,7 +479,7 @@ describe('Bag, checkout and orders (e2e)', () => {
       const device = newDevice();
       const phone = newPhone();
       await device.add(skuId);
-      const id = await device.toReview(phone, otp.codes);
+      const id = await device.toReview(phone);
       await prisma.product.update({
         where: { id: productId },
         data: { price: PRICE + 1_000 },
@@ -547,7 +541,7 @@ describe('Bag, checkout and orders (e2e)', () => {
       expect(refused.error?.code).toBe('COD_LIMIT');
     });
 
-    it('needs the screens in order and a confirmed phone', async () => {
+    it('needs the screens in order, and no code for the phone', async () => {
       const device = newDevice();
       const nothing = await device.call('post', '/checkout/sessions');
       expect(nothing.error?.code).toBe('CART_EMPTY');
@@ -569,10 +563,33 @@ describe('Bag, checkout and orders (e2e)', () => {
         error: { fieldErrors: { districtCode: expect.anything() } },
       });
       await device.call('put', `${path}/address`, addressOf(newPhone()));
+      const paid = await pay();
+      expect(paid.data).toMatchObject({ step: 'review', customer: null });
+      expect((await device.place(data.id)).status).toBe(200);
+    });
+
+    it('needs a confirmed phone with COD_PHONE_CODE', async () => {
+      onTestFinished(() => void (env().COD_PHONE_CODE = false));
+      env().COD_PHONE_CODE = true;
+      const device = newDevice();
+      const phone = newPhone();
+      await device.add((await newSku(5)).skuId);
+      const { data } = await device.call('post', '/checkout/sessions');
+      const path = `/checkout/${data.id}`;
+      await device.call('put', `${path}/address`, addressOf(phone));
+      const pay = () =>
+        device.call('put', `${path}/payment-method`, { method: 'cod' });
       expect((await pay()).error?.code).toBe('COD_OTP_REQUIRED');
+      await device.call('post', `${path}/phone-code`);
+      await device.call('post', `${path}/phone-code/verify`, {
+        code: otp.codes.get(phone),
+      });
+      expect((await pay()).data.step).toBe('review');
     });
 
     it("doesn't ask a customer for a code to their own number", async () => {
+      onTestFinished(() => void (env().COD_PHONE_CODE = false));
+      env().COD_PHONE_CODE = true;
       const device = newDevice();
       const phone = newPhone();
       await signIn(device, phone);
@@ -609,11 +626,6 @@ describe('Bag, checkout and orders (e2e)', () => {
         const { data } = await device.call('post', '/checkout/sessions');
         const path = `/checkout/${data.id}`;
         await device.call('put', `${path}/address`, addressOf(phone));
-        // As if the code had been entered: codes per number are limited too.
-        await prisma.checkout.update({
-          where: { id: data.id },
-          data: { verifiedPhone: phone },
-        });
         await device.call('put', `${path}/payment-method`, { method: 'cod' });
         const { status, error } = await device.place(data.id);
         codes.push(error?.code ?? status);

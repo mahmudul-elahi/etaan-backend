@@ -1,3 +1,4 @@
+import { env } from '../../core/config/env.validation.js';
 import type { Prisma, User } from '../../generated/prisma/client.js';
 import type { Catalog, CatalogSku } from '../catalog/catalog.types.js';
 import { money } from '../catalog/product-facts.js';
@@ -39,19 +40,20 @@ export function amountsOf(checkout: FullCheckout, { delivery }: CheckoutRules) {
 }
 
 /**
- * Cash on delivery needs a phone that works: confirmed by a code in this checkout, or the same
- * number the signed-in customer confirmed for their account.
+ * With COD_PHONE_CODE, cash on delivery needs a phone that works: confirmed by a code in this
+ * checkout, or the same number the signed-in customer confirmed for their account.
  */
-export function isPhoneConfirmed(
+export function needsPhoneCode(
   checkout: FullCheckout,
   user: User | null,
 ): boolean {
+  if (!env().COD_PHONE_CODE) return false;
   const phone = addressIn(checkout)?.phone;
-  if (!phone) return false;
-  return (
-    checkout.verifiedPhone === phone ||
-    (user !== null && user.phoneVerified && user.phone === phone)
-  );
+  const isConfirmed =
+    phone !== undefined &&
+    (checkout.verifiedPhone === phone ||
+      (user !== null && user.phoneVerified && user.phone === phone));
+  return !isConfirmed;
 }
 
 /** What the storefront's three screens show. `step` is the first one that isn't finished. */
@@ -69,7 +71,7 @@ export function toSession(
   const paymentDone =
     checkout.paymentMethod !== null &&
     canPayCash &&
-    isPhoneConfirmed(checkout, user);
+    !needsPhoneCode(checkout, user);
   return {
     id: checkout.id,
     status: checkout.status,

@@ -203,11 +203,11 @@ export const FromBrowser = createParamDecorator(
 );
 
 /**
- * Express middleware. The storefront's server sends its key; a storefront request without one comes
- * from a browser (with STOREFRONT_API_KEY unset nobody can be told apart, and all count as the
- * server). A browser's cookies become the headers that the storefront's server sends for its
- * visitors, so guards and handlers work the same for both. What a browser writes in those headers
- * itself never counts.
+ * Express middleware, for a shop whose browsers call this API themselves (STOREFRONT_ORIGINS; off
+ * without it, and then StorefrontKeyGuard refuses whoever has no key). The storefront's server sends
+ * its key; a storefront request without one comes from a browser. A browser's cookies become the
+ * headers that the storefront's server sends for its visitors, so guards and handlers work the same
+ * for both. What a browser writes in those headers itself never counts.
  */
 export function browserRequests(
   request: Request,
@@ -215,8 +215,10 @@ export function browserRequests(
   next: NextFunction,
 ) {
   const { headers } = request;
+  const { STOREFRONT_API_KEY, STOREFRONT_ORIGINS } = env();
   if (
-    !env().STOREFRONT_API_KEY ||
+    !STOREFRONT_API_KEY ||
+    STOREFRONT_ORIGINS.length === 0 ||
     headers[STOREFRONT_KEY_HEADER] !== undefined ||
     !isStoreUrl(request.originalUrl)
   )
