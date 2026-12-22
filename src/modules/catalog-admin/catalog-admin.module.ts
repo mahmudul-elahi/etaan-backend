@@ -11,7 +11,7 @@ import { PhotoUploadsService } from './photo-uploads.service.js';
 import { PhotosController } from './photos.controller.js';
 import { ProductEditorService } from './product-editor.service.js';
 
-/** What staff do with the catalogue: /store/admin products, categories and photos. */
+/** What staff do with the catalogue: /api/admin products, categories and photos. */
 @Module({
   imports: [
     CatalogModule,

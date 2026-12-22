@@ -4,7 +4,7 @@ import { StoreAuthModule } from '../store-auth/store-auth.module.js';
 import { CartController } from './cart.controller.js';
 import { CartService } from './cart.service.js';
 
-/** The bag: /store/cart. */
+/** The bag: /api/cart. */
 @Module({
   imports: [CatalogModule, StoreAuthModule],
   controllers: [CartController],

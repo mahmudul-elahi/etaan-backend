@@ -6,6 +6,7 @@ import type { App } from 'supertest/types.js';
 import { AppModule } from '@src/app.module.js';
 import { configureApp } from '@src/core/config/app.setup.js';
 import { createOpenApiDocument } from '@src/core/config/swagger.setup.js';
+import { isStoreUrl } from '@src/core/store-api/store-controller.decorator.js';
 
 // ConfigModule reads the environment when app.module is imported, so set it before the imports run.
 const KEY = vi.hoisted(() => {
@@ -31,7 +32,7 @@ describe('With STOREFRONT_API_KEY set (e2e)', () => {
 
   it('refuses every storefront call without the key', async () => {
     const routes = Object.entries(createOpenApiDocument(app).paths)
-      .filter(([path]) => path.startsWith('/api/store/'))
+      .filter(([path]) => isStoreUrl(path))
       .flatMap(([path, item]) =>
         METHODS.filter((method) => item[method]).map((method) => ({
           method,
@@ -53,7 +54,7 @@ describe('With STOREFRONT_API_KEY set (e2e)', () => {
 
   it('answers with it', async () => {
     await request(app.getHttpServer())
-      .get('/api/store/time')
+      .get('/api/time')
       .set('x-storefront-key', KEY)
       .expect(200);
   });
@@ -61,7 +62,7 @@ describe('With STOREFRONT_API_KEY set (e2e)', () => {
   it('reads the big body of a photo only from the storefront', async () => {
     const upload = () =>
       request(app.getHttpServer())
-        .put('/api/store/admin/media/x/upload')
+        .put('/api/admin/media/x/upload')
         .send({ contentType: 'image/webp', data: 'a'.repeat(1_000_000) });
     expect((await upload()).status).toBe(413);
     // Read, and then refused for want of a signed-in staff member.

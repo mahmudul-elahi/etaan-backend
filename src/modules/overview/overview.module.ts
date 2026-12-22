@@ -5,7 +5,7 @@ import { StaffModule } from '../staff/staff.module.js';
 import { OverviewController } from './overview.controller.js';
 import { OverviewService } from './overview.service.js';
 
-/** The staff console's first page: /store/admin/overview. */
+/** The staff console's first page: /api/admin/overview. */
 @Module({
   imports: [CatalogModule, OrdersModule, StaffModule],
   controllers: [OverviewController],

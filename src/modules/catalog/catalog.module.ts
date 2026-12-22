@@ -5,7 +5,7 @@ import { CatalogStore } from './catalog.store.js';
 import { SearchController } from './search.controller.js';
 
 /**
- * The shop's catalogue as customers see it: /store/catalog and /store/search. Staff change it
+ * The shop's catalogue as customers see it: /api/catalog and /api/search. Staff change it
  * through CatalogAdminModule, which writes through CatalogStore.
  */
 @Module({

@@ -154,7 +154,7 @@ describe('Bag, checkout and orders (e2e)', () => {
     }: { body?: object; token?: string; headers?: object } = {},
   ): Promise<Answer> => {
     let req = request(app.getHttpServer())
-      [method](`/api/store${path}`)
+      [method](`/api${path}`)
       .set({ ...headers });
     if (token) req = req.set('Authorization', `Bearer ${token}`);
     const res = await (body ? req.send(body) : req);

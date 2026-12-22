@@ -8,7 +8,7 @@ import { StorefrontCacheModule } from '../storefront-cache/storefront-cache.modu
 import { CheckoutController } from './checkout.controller.js';
 import { CheckoutService } from './checkout.service.js';
 
-/** From a bag to an order: /store/checkout. */
+/** From a bag to an order: /api/checkout. */
 @Module({
   imports: [
     CartModule,

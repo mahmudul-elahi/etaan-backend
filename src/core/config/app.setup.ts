@@ -6,7 +6,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { Env } from './env.validation.js';
 import { json, type NextFunction, type Request, type Response } from 'express';
-import { STORE_PATH } from '../store-api/store-controller.decorator.js';
 import { isFromStorefront } from '../store-api/storefront-key.guard.js';
 import { RequestContext } from '../http/request-context.js';
 import { requestLogger } from '../http/request-logger.middleware.js';
@@ -36,7 +35,7 @@ export function configureApp(app: INestApplication): INestApplication {
   // storefront gets the bigger limit: this runs before StorefrontKeyGuard can refuse anyone.
   const photoBody = json({ limit: PHOTO_BODY_LIMIT });
   app.use(
-    `${STORE_PATH}/admin/media/:id/upload`,
+    `/${API_PREFIX}/admin/media/:id/upload`,
     (req: Request, res: Response, next: NextFunction) =>
       isFromStorefront(req) ? photoBody(req, res, next) : next(),
   );

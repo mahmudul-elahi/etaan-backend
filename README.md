@@ -46,7 +46,7 @@ $ npm run start:prod
 
 ## Storefront API
 
-`/api/store` serves `etaan-frontend` in that project's own contract: `{ data, meta? }`, and errors as `{ error: { status, code, message, fieldErrors?, requestId } }`. It covers customer sign-in and account, catalogue, search, content, newsletter, the bag, checkout and orders, and the staff console (products, stock, photos, categories, page SEO, orders, audit log, overview). `/api/v1` is separate and unchanged.
+`/api` without a version serves `etaan-frontend` in that project's own contract: `{ data, meta? }`, and errors as `{ error: { status, code, message, fieldErrors?, requestId } }`. It covers customer sign-in and account, catalogue, search, content, newsletter, the bag, checkout and orders, and the staff console (products, stock, photos, categories, page SEO, orders, audit log, overview). `/api/v1` is separate and unchanged.
 
 To run both projects:
 
@@ -74,7 +74,7 @@ To run both projects:
 
    ```bash
    MOCK_BACKEND=false
-   BACKEND_API_URL=http://localhost:4000/api/store
+   BACKEND_API_URL=http://localhost:4000/api
    REVALIDATE_SECRET=<the same secret>
    ```
 
@@ -115,10 +115,10 @@ By default a photo goes through the storefront's server. With `MEDIA_DISK=s3` an
 
 ### In production
 
-The storefront calls `/api/store` over the public internet, so two things protect it:
+The storefront calls this API over the public internet, so two things protect it:
 
 - **https**, from nginx in front of the API. Photos arrive as JSON of up to 4.3 MB and nginx accepts 1 MB by default, so set `client_max_body_size 5m;` for the API.
-- **`STOREFRONT_API_KEY`**, the same value in the storefront. Every call without it in `X-Storefront-Key` gets a 403. Set it in the storefront first, then here; until then anyone can call `/api/store`. Use another value than `REVALIDATE_SECRET`, and other values on the test server than on the live one.
+- **`STOREFRONT_API_KEY`**, the same value in the storefront. Every call without it in `X-Storefront-Key` gets a 403. Set it in the storefront first, then here; until then anyone can call the storefront API. Use another value than `REVALIDATE_SECRET`, and other values on the test server than on the live one.
 
 After the first deployment, seed the shop once: `docker compose -f docker-compose.prod.yml exec api npx prisma db seed` (no demo data there). Content pages answer 404 until their texts are in the database.
 

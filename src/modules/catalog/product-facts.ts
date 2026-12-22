@@ -97,7 +97,7 @@ export function priceAt(
   };
 }
 
-/** Where the storefront serves an uploaded photo from (GET /store/media/:id behind it). */
+/** Where the storefront serves an uploaded photo from (GET /api/media/:id behind it). */
 const PROXY_PATH = '/api/media';
 
 /**

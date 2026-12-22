@@ -10,7 +10,7 @@ import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from './request-context.js';
 import { hideSecrets } from './request-logger.middleware.js';
-import { STORE_PATH } from '../store-api/store-controller.decorator.js';
+import { isStoreUrl } from '../store-api/store-controller.decorator.js';
 import { storeErrorBody } from '../store-api/store-error-body.js';
 
 /** Every error response: `{ success: false, statusCode, message, code?, path, requestId, timestamp }`. */
@@ -89,7 +89,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     if (response.headersSent) return;
-    if (request.originalUrl.startsWith(`${STORE_PATH}/`)) {
+    if (isStoreUrl(request.originalUrl)) {
       if (typeof retryAfter === 'number')
         response.setHeader('Retry-After', String(retryAfter));
       response

@@ -7,7 +7,7 @@ import { StoreAuthController } from './store-auth.controller.js';
 import { StoreOtpService } from './store-otp.service.js';
 
 /**
- * Customer sign-in and account of the storefront: /store/auth and /store/account. Modules with
+ * Customer sign-in and account of the storefront: /api/auth and /api/account. Modules with
  * routes for guests and customers alike import this one and use ShopperGuard.
  */
 @Module({

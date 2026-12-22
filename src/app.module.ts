@@ -122,7 +122,7 @@ import { ObserveModule } from './core/config/observe.js';
     MediaModule,
     HealthModule,
 
-    // ---- Storefront API: /api/store, in the storefront's own contract (@StoreController) ----
+    // ---- Storefront API: /api without a version, in the storefront's own contract (@StoreController) ----
     StoreAuthModule,
     CatalogModule,
     ContentModule,

@@ -17,7 +17,7 @@ export function isFromStorefront(request: Request): boolean {
   return !!sent && timingSafeEqual(digest(sent), digest(key));
 }
 
-/** With STOREFRONT_API_KEY set, only the storefront's server can use /api/store. */
+/** With STOREFRONT_API_KEY set, only the storefront's server can use the storefront API. */
 @Injectable()
 export class StorefrontKeyGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {

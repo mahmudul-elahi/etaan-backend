@@ -16,7 +16,7 @@ import { OrdersController } from './orders.controller.js';
 import { OrdersService } from './orders.service.js';
 
 /**
- * Orders: /store/orders for customers, /store/admin/orders for staff, and the messages about them.
+ * Orders: /api/orders for customers, /api/admin/orders for staff, and the messages about them.
  * CheckoutModule makes them; OrdersWorkerModule sends the messages.
  */
 @Module({

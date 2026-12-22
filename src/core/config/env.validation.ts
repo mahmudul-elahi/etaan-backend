@@ -111,7 +111,7 @@ const envSchema = z
     /** Signs the cache refresh calls; the storefront has the same value. */
     REVALIDATE_SECRET: optionalString,
     /**
-     * When set, every /api/store request has to send it as `X-Storefront-Key`. The storefront has
+     * When set, every storefront request (/api, but not /api/v1) has to send it as `X-Storefront-Key`. The storefront has
      * the same value, and gets it first: from then on, calls without it are refused.
      */
     STOREFRONT_API_KEY: optionalString,

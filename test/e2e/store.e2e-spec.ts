@@ -75,7 +75,7 @@ describe('Storefront API (e2e)', () => {
     path: string,
     { body, token }: { body?: object; token?: string } = {},
   ): Promise<Answer> => {
-    let req = request(app.getHttpServer())[method](`/api/store${path}`);
+    let req = request(app.getHttpServer())[method](`/api${path}`);
     if (token) req = req.set('Authorization', `Bearer ${token}`);
     const res = await (body ? req.send(body) : req);
     return { status: res.status, data: res.body.data, error: res.body.error };

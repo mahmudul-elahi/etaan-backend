@@ -98,8 +98,8 @@ describe('AllExceptionsFilter', () => {
     expect(body.message).toBe('Internal server error');
   });
 
-  describe('under /api/store', () => {
-    const url = '/api/store/catalog/products';
+  describe('for the storefront', () => {
+    const url = '/api/catalog/products';
 
     it("answers in the storefront's shape", () => {
       const { status, body, headers } = respond(
