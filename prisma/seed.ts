@@ -8,6 +8,7 @@ import 'dotenv/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { seedAdmins } from './seeds/admins.seed.js';
+import { seedDemoAudit } from './seeds/audit.seed.js';
 import { seedDemoOrders } from './seeds/orders.seed.js';
 import { seedShop } from './seeds/shop.seed.js';
 import { seedDemoStaff } from './seeds/staff.seed.js';
@@ -29,6 +30,7 @@ async function main() {
       await seedDemoStaff(prisma);
       await seedStorefront(prisma);
       await seedDemoOrders(prisma);
+      await seedDemoAudit(prisma);
     }
   } finally {
     await prisma.$disconnect();

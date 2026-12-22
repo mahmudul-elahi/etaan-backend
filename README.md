@@ -84,7 +84,7 @@ All shop data lives in PostgreSQL; the code holds none. The seeders in `prisma/s
 | --- | --- | --- |
 | `admins.seed.ts` | admins from `ADMIN_IDENTIFIERS` | always |
 | `shop.seed.ts` | colours, fits, seasons, product types, sizes, size guides, categories, home page, menu, announcement, delivery fees, checkout rules | always |
-| `storefront.seed.ts`, `staff.seed.ts`, `users.seed.ts`, `orders.seed.ts` | demo products, flash sale, text pages, staff, customers, a month of orders | not in production, nor with `db:seed:base` |
+| `storefront.seed.ts`, `staff.seed.ts`, `users.seed.ts`, `orders.seed.ts`, `audit.seed.ts` | demo products, flash sale, text pages, staff, customers, two months of orders, sample activity | not in production, nor with `db:seed:base` |
 
 **After an update, seed again** (`npm run db:seed:base`): an update can bring a setting of its own. Checkout answers 503 until the `checkout` setting is there.
 
