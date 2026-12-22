@@ -107,6 +107,8 @@ npm run staff -- list
 # on a server: node dist/staff-cli.js add …
 ```
 
+`STAFF_TWO_STEP=false` lets staff sign in with their password only. Switch it back on before real orders; whoever was added or reset meanwhile then needs `staff reset` to set up an authenticator app.
+
 ### Checkout and orders
 
 - **Phone numbers** are not checked for cash on delivery while the shop has no SMS account; the limit of orders per phone still holds. With an account, `COD_PHONE_CODE=true` asks for a code first (409 `COD_OTP_REQUIRED`); the storefront needs its code screen for that.
@@ -134,7 +136,7 @@ After the first deployment, seed the shop once: `docker compose -f docker-compos
 
 A **test server** is the same deployment with its own `.env`: `NODE_ENV=development` (the seeder then adds the demo data), `STAFF_DEV_CODE` for the staff's second step, and no `ALPHA_SMS_API_KEY` or `SMTP_HOST`, so messages and their codes are printed to the log instead of sent: `docker compose -f docker-compose.prod.yml logs -f api worker`.
 
-[docs/FRONTEND-REPLY.md](docs/FRONTEND-REPLY.md) answers the storefront's handoff, and [docs/FRONTEND-FIXES.md](docs/FRONTEND-FIXES.md) lists what the storefront still needs.
+[docs/FRONTEND-REPLY.md](docs/FRONTEND-REPLY.md) answers the storefront's handoff, and [docs/FRONTEND-FIXES.md](docs/FRONTEND-FIXES.md) lists what the storefront still needs, and [docs/FRONTEND-2FA.md](docs/FRONTEND-2FA.md) covers staff sign-in without the code.
 
 ## Run tests
 

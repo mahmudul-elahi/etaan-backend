@@ -128,6 +128,8 @@ const envSchema = z
     SHOP_EMAILS: list.pipe(z.array(z.email())),
     /** Development only: a code every staff member may use instead of their authenticator app. */
     STAFF_DEV_CODE: optionalString,
+    /** false: staff sign in with email and password only, without the code from an authenticator app. */
+    STAFF_TWO_STEP: z.stringbool().default(true),
 
     // ---- Rate limits, per IP address per minute, on the sign-in routes ----
     RATE_LIMIT_PER_MINUTE: count.default(60),

@@ -1,65 +1,37 @@
 # Frontend: what is left to fix or decide
 
-Checked on 22 December 2026 against `etaan-frontend` at `f30d2eb` and its
-`docs/BACKEND-HANDOFF.md`. The storefront's own browser tests were run against this backend, with
-the shared key on. Paths are in `etaan-frontend`.
+Checked on 22 December 2026 with `etaan-frontend` at `32c580d`: its own browser tests against this backend, then the
+website and the backend together on a server behind nginx and Cloudflare. Paths are in `etaan-frontend`.
 
-Your version without the `/api` folders is not on GitHub yet, so it has not been checked. The answers to
-your handoff are in [FRONTEND-REPLY.md](FRONTEND-REPLY.md).
+Ordering, tracking, customer sign-in, the staff console and photo uploads all work together. There are no
+known differences in the API. Your fixes for the bulk message, the staff sign-out after 15 minutes and
+`APP_ENV=production` are in; thank you.
 
-The backend follows the handoff; there are no known differences. The shared key, the visitor's
-address, the user agent, the size filter, codes asked for again, bulk "Change category" and photo
-uploads all work together.
+## To do
 
-## Bugs
+1. **Skip the code page while two-step sign-in is off:** [FRONTEND-2FA.md](FRONTEND-2FA.md).
+2. **The shop is still called "Brand".** `name` in `src/config/site/site.ts` shows in the header and on the staff
+   sign-in page.
 
-1. **A bulk action's message can go missing.** Publish every product of a filtered list (say
-   `?status=archived`): the list is then empty, `ProductsTable` disappears, and "2 products updated."
-   goes with it, because the message is kept in `src/hooks/admin/products/use-product-bulk.ts`. The
-   products are updated. The mock hides this behind its delay: set `MOCK_LATENCY_MIN_MS=0` and
-   `MOCK_LATENCY_MAX_MS=1`, and `admin-products-bulk.spec.ts` fails about every second time. Keep the
-   message outside the table, or show it as a toast.
-2. **Staff were signed out after 15 minutes.** The website asked for a new sign-in at
-   `/api/admin/auth/refresh` instead of `/admin/api/auth/refresh`, so the first click after 15 minutes
-   ended on the sign-in page. Check it in your new version: sign in as staff, delete the cookie
-   `__Secure-adm_at`, switch the theme. You should stay signed in.
+## To look into
 
-## Needed for the VPS
-
-The website and the backend will run on one VPS instead of Vercel. Some checks in the website only
-work on Vercel: the code looks at `VERCEL_ENV`, which isn't set on a VPS.
-
-3. **Bot checks and rate limits.** BotID only runs on Vercel. Without `UPSTASH_REDIS_REST_URL` and
-   `UPSTASH_REDIS_REST_TOKEN` the website's limits let everything through; Upstash also works from a VPS.
-   With no phone code any more, these are what slows down made-up orders, next to the backend's limit
-   of cash orders per phone.
-4. **The checks of the settings are off.** `src/config/env-rules.ts` calls it production only when
-   `VERCEL_ENV` is `production`. On the VPS the site also starts with `MOCK_BACKEND=true`, which shows
-   the demo pages and demo staff logins, or without the shared key. Use a setting of
-   your own, such as `APP_ENV=production`, there and wherever the demo is switched on
-   (`src/lib/demo/is-demo-enabled.ts`).
-5. **The visitor's address can be faked** when nginx adds to `X-Forwarded-For` instead of replacing it:
-   `src/lib/rate-limit/client-ip.ts`, used for the staff allowlist, trusts the first address in it. Use
-   `proxy_set_header X-Forwarded-For $remote_addr;`, and `client_max_body_size 5m;` for photo uploads.
-   With Cloudflare in front, nginx first has to restore the real address (`real_ip_header`).
-
-Website settings, when it runs directly on the VPS (not in Docker):
-
-```bash
-MOCK_BACKEND=false
-BACKEND_API_URL=http://127.0.0.1:4600/api
-SHOP_HOST=<your domain>
-NEXT_PUBLIC_SITE_URL=https://<your domain>
-STOREFRONT_API_KEY=<the same as in the backend>
-```
-
-The backend listens only on `127.0.0.1:4600`; it needs no address of its own in nginx. Start it before
-`npm run build`, because the build reads its pages from it. In the backend, set `STOREFRONT_URL` to
-`https://<your domain>`.
+3. **An error in the website's log,** seen twice, once on a PC and once on the server:
+   `Route "/[page]": Next.js encountered uncached or runtime data during prerendering`
+   (`NEXT_STATIC_GEN_BAILOUT`). Both times staff specs were running. The pages that were opened loaded, and it
+   didn't come back when the same specs ran again. Opening unknown addresses doesn't cause it.
+4. **The website's limits can be off without a sign of it.** `src/lib/rate-limit/upstash-limiter.ts` lets every
+   request through when the store answers with an error, and logs nothing. That happened with a plain Redis
+   behind an Upstash-compatible proxy: it refuses the line `#!lua flags=allow-key-locking` that
+   `@upstash/ratelimit` puts at the start of its scripts. The server now removes that line, and the limits
+   work. Please log the error in the `catch`, so that a next time is noticed.
+5. **Cloudflare's statistics script is blocked** by the Content-Security-Policy
+   (`https://static.cloudflareinsights.com/beacon.min.js`). It does no harm, but logs an error in the browser on
+   the shop's pages. Either Web Analytics is switched off in Cloudflare, or `src/config/next/csp.ts` allows it.
 
 ## Before launch
 
-6. **Placeholder content:** help and policy texts, size guides and product pictures are samples.
+6. **Placeholder content:** products, their pictures, help and policy texts and size guides are samples. Search
+   engines are kept out with `SEARCH_INDEXING=false` until the real content is in.
 7. **No screens yet** for staff accounts, the home page, content pages, announcements, delivery fees,
    checkout rules, flash sales, colours or size guides, nor for a product's details, care and model
    information. Staff are managed with `npm run staff` in the backend; the rest changes in the

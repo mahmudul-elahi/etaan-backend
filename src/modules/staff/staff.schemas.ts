@@ -11,7 +11,11 @@ export const staffLoginSchema = z.object({
 /** Browsers send the challenge, and below the refresh token, in a cookie. */
 export const staffVerifySchema = z.object({
   challengeId: z.string().min(16).max(128).optional(),
-  code: z.string().regex(/^\d{6}$/),
+  /** Left out only while STAFF_TWO_STEP is off. */
+  code: z
+    .string()
+    .regex(/^\d{6}$/)
+    .optional(),
 });
 export const staffRefreshSchema = z.object({
   refreshToken: z.string().min(1).max(2048).optional(),

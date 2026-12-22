@@ -426,6 +426,13 @@ describe('Storefront API (e2e)', () => {
         error: { code: 'INVALID_CREDENTIALS' },
       });
       const challenge = await passwordStep('support');
+      expect(
+        (
+          await call('post', '/admin/auth/verify-2fa', {
+            body: { challengeId: challenge },
+          })
+        ).error?.code,
+      ).toBe('VALIDATION_FAILED');
       // Not six digits: refused, but not counted as a try.
       expect((await codeStep(challenge, '00000')).error?.code).toBe(
         'VALIDATION_FAILED',

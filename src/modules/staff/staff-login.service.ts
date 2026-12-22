@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { MfaService, PasswordHasher } from '@nestjs/authentication';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../../core/config/env.validation.js';
@@ -24,10 +24,14 @@ const MAX_ACCOUNT_FAILURES = 50;
 const digest = (text: string) =>
   createHash('sha256').update(text).digest('hex');
 
-/** The two steps of a staff sign-in: password, then a code from the authenticator app. */
+/**
+ * The two steps of a staff sign-in: password, then a code from the authenticator app. With
+ * STAFF_TWO_STEP off the second step takes any code, or none.
+ */
 @Injectable()
 export class StaffLoginService {
   private readonly devCode: string | undefined;
+  private readonly twoStep: boolean;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -37,6 +41,11 @@ export class StaffLoginService {
     config: ConfigService<Env, true>,
   ) {
     this.devCode = config.get('STAFF_DEV_CODE', { infer: true });
+    this.twoStep = config.get('STAFF_TWO_STEP', { infer: true });
+    if (!this.twoStep)
+      new Logger(StaffLoginService.name).warn(
+        'STAFF_TWO_STEP is off: a password alone opens the staff console',
+      );
   }
 
   /** A wrong email and a wrong password get the same answer, after the same work. */
@@ -68,11 +77,19 @@ export class StaffLoginService {
 
     const challengeId = randomBytes(32).toString('base64url');
     await this.redis.set(challengeKey(challengeId), staff.id, CHALLENGE_TTL);
-    return { challengeId, expiresAt: Date.now() + CHALLENGE_TTL };
+    return {
+      challengeId,
+      expiresAt: Date.now() + CHALLENGE_TTL,
+      codeRequired: this.twoStep,
+    };
   }
 
   /** The staff member, once the code is right. The challenge is then used up. */
-  async checkCode(challengeId: string, code: string): Promise<Staff> {
+  async checkCode(challengeId: string, code?: string): Promise<Staff> {
+    if (this.twoStep && !code)
+      throw new StoreError(422, 'VALIDATION_FAILED', 'Invalid request.', {
+        fieldErrors: { code: ['INVALID_TYPE'] },
+      });
     const key = challengeKey(challengeId);
     const staffId = await this.redis.get(key);
     const staff = staffId
@@ -99,7 +116,8 @@ export class StaffLoginService {
    * MfaService accepts a code once (whoever watched it being typed can't use it again), only from
    * a confirmed authenticator, and refuses every code after too many wrong ones.
    */
-  private async codeMatches(staff: Staff, code: string): Promise<boolean> {
+  private async codeMatches(staff: Staff, code = ''): Promise<boolean> {
+    if (!this.twoStep) return true;
     if (this.devCode && code === this.devCode) return true;
     return this.mfa.verifyTotp(staff.id, code);
   }

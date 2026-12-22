@@ -100,6 +100,12 @@ async function run() {
           data: { passwordHash, sessions: { deleteMany: {} } },
         });
 
+    if (!env.STAFF_TWO_STEP)
+      return console.log(
+        `Saved ${email}. They sign in with the password only (STAFF_TWO_STEP is off). Once it is on, ` +
+          `they need an authenticator app: staff reset --email ${email}`,
+      );
+
     // The same MfaService the API runs, on the database's MfaStore.
     const storage = new AuthenticationStorage({
       contracts: ['mfa'],
