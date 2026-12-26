@@ -1,5 +1,6 @@
 import type {
   Category,
+  Collection,
   FlashSale,
   FlashSaleItem,
   Product,
@@ -54,6 +55,8 @@ export interface Catalog {
   newIds: Set<string>;
   bestSellerIds: Set<string>;
   options: ShopOptions;
+  /** What staff put together, switched on or off. */
+  collections: Collection[];
   /** Not over yet, first to start first. */
   sales: Sale[];
 }

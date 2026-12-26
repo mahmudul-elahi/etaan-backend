@@ -15,17 +15,20 @@ enum DeliveryStatus {
 /// Where the money is. Apart from the parcel: a courier pays the shop days after the delivery.
 enum MoneyStatus {
   due
+  /// All paid, not delivered yet.
+  prepaid
   collected
   settled
   nothing_due
 }
 
-enum Courier {
-  pathao
-  steadfast
-  redx
-  paperfly
-  other
+enum OrderSource {
+  web
+  phone
+  facebook
+  instagram
+  whatsapp
+  walk_in
 }
 
 model Order {
@@ -57,7 +60,36 @@ model Order {
   subtotal       Int
   deliveryFee    Int
   total          Int
-  courier        Courier?
+  source         OrderSource    @default(web)
+  /// Off the items; subtotal - discount + deliveryFee = total.
+  discount       Int            @default(0)
+  /// "" for one staff gave; null: no discount.
+  discountCode   String?
+  discountId     String?
+  /// Why staff gave it.
+  discountReason String?
+  /// The delivery fee a free-delivery code took off.
+  deliverySaved  Int            @default(0)
+  /// What came in less what went back (the sum of its payments).
+  paid           Int            @default(0)
+  /// Refunds paid out.
+  refunded       Int            @default(0)
+  /// Ids of the list "order-tags".
+  tags           String[]       @default([])
+  assigneeId     String?
+  /// Staff promised to call then.
+  callAt         DateTime?
+  customerId     String?
+  /// "INV-2026-00001", made when it is confirmed. The rates are those of that day.
+  invoiceNumber  String?        @unique
+  invoicedAt     DateTime?
+  invoiceBin     String?
+  vatPercent     Float?
+  vatAmount      Int?
+  shippedAt      DateTime?
+  deliveredAt    DateTime?
+  /// Courier.id
+  courier        String?
   trackingNumber String?
   trackingUrl    String?
   cancelReason   String?
@@ -70,7 +102,22 @@ model Order {
   events   OrderEvent[]
   notes    OrderNote[]
   messages OrderMessage[]
+  calls    OrderCall[]
+  payments Payment[]
 
+  courierInfo  Courier?      @relation(fields: [courier], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  assignee     Staff?        @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
+  customer     Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  discountInfo Discount?     @relation(fields: [discountId], references: [id], onDelete: SetNull)
+  returns      ReturnCase[]  @relation("ReturnedOrder")
+  exchangeFor  ReturnCase?   @relation("ExchangeOrder")
+  payoutParcel PayoutParcel?
+
+  @@index([customerId, placedAt])
+  @@index([assigneeId])
+  @@index([courier])
+  @@index([callAt])
+  @@index([discountId])
   @@index([placedAt])
   @@index([status, placedAt])
   @@index([money, placedAt])
@@ -80,6 +127,8 @@ model Order {
 }
 
 model OrderLine {
+  /// Permanent: returns point at it.
+  id         String  @unique @default(uuid())
   orderId    String
   position   Int
   productId  String
@@ -90,6 +139,10 @@ model OrderLine {
   size       String
   qty        Int
   unitPrice  Int
+  /// Bought at a reduced price: exchange only.
+  onSale     Boolean @default(false)
+  /// What a piece cost the shop that day; null: not known.
+  cost       Int?
   /// The photo, as in ProductPhoto.
   mediaId    String?
   src        String?
@@ -97,7 +150,8 @@ model OrderLine {
   width      Int
   height     Int
 
-  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order   Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  returns ReturnLine[]
 
   @@id([orderId, position])
   @@index([productId])
@@ -117,12 +171,36 @@ model OrderEvent {
 
 /// What staff write about an order; customers never see it.
 model OrderNote {
-  id      String   @id
-  orderId String
-  at      DateTime @default(now())
+  id       String   @id
+  orderId  String
+  at       DateTime @default(now())
   /// Copied in, so notes stay readable after a staff member leaves.
+  author   String
+  /// Who may change it; null for notes from before this was kept.
+  authorId String?
+  text     String
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+enum CallResult {
+  confirmed
+  no_answer
+  later
+  wrong_number
+}
+
+/// A phone call with the customer.
+model OrderCall {
+  id      String     @id
+  orderId String
+  at      DateTime   @default(now())
   author  String
-  text    String
+  result  CallResult
+  callAt  DateTime?
+  note    String     @default("")
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
 

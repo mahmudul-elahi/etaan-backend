@@ -1,7 +1,4 @@
-import type {
-  DeliveryStatus,
-  MoneyStatus,
-} from '../../generated/prisma/enums.js';
+import type { DeliveryStatus } from '../../generated/prisma/enums.js';
 import type { Permission } from '../staff/permissions.js';
 
 /** Which step a parcel can take from where it is. */
@@ -29,11 +26,8 @@ export function permissionFor(
   return 'orders.edit';
 }
 
-/** What a step says about the money; undefined: nothing. */
-export const moneyAfter = (to: DeliveryStatus): MoneyStatus | undefined => {
-  if (to === 'delivered') return 'collected';
-  return bringsStockBack(to) ? 'nothing_due' : undefined;
-};
+/** The end of an order: nothing happens to it any more. */
+export const FINISHED = ['delivered', 'returned', 'cancelled'] as const;
 
 /** Both are the end of the order, so it happens once. */
 export const bringsStockBack = (to: DeliveryStatus) =>

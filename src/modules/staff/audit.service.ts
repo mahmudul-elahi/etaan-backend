@@ -11,6 +11,8 @@ import type { AuditQuery } from './staff.schemas.js';
 /** Who did it, and from where. */
 export interface Actor {
   staff: Pick<Staff, 'id' | 'name' | 'role'>;
+  /** The name of their own role; null for a built-in one. */
+  roleName?: string | null;
   ip: string | null;
   userAgent: string | null;
 }
@@ -55,7 +57,12 @@ export function changedFields<K extends string>(
 const toResponse = (entry: AuditEntry) => ({
   id: entry.id,
   at: entry.at.toISOString(),
-  actor: { id: entry.actorId, name: entry.actorName, role: entry.actorRole },
+  actor: {
+    id: entry.actorId,
+    name: entry.actorName,
+    role: entry.actorRole,
+    ...(entry.actorRoleName && { roleName: entry.actorRoleName }),
+  },
   action: entry.action,
   entity: {
     type: entry.entityType,
@@ -83,6 +90,7 @@ export class AuditService {
         actorId: actor.staff.id,
         actorName: actor.staff.name,
         actorRole: actor.staff.role,
+        actorRoleName: actor.roleName ?? null,
         action,
         entityType: entity.type,
         entityId: entity.id.slice(0, 80),

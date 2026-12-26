@@ -6,9 +6,13 @@ import {
   Param,
   Patch,
   Post,
+  Put,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOperation } from '@nestjs/swagger';
+import type { Request } from 'express';
+import { clientIp } from '../../core/store-api/client-ip.js';
 import { LimitBrowsers, LIMITS } from '../../core/store-api/browser-limits.js';
 import { FromBrowser, type Browser } from '../../core/store-api/browser.js';
 import { StoreController } from '../../core/store-api/store-controller.decorator.js';
@@ -22,6 +26,7 @@ import {
 } from '../store-auth/shopper.guard.js';
 import {
   addItemSchema,
+  codeSchema,
   setQtySchema,
   type AddItem,
   type SetQty,
@@ -86,6 +91,31 @@ export class CartController {
     const cart = await this.cart.remove(ownerOf(shopper), lineId);
     browser?.keepCart();
     return cart;
+  }
+
+  @Put('discount')
+  @LimitBrowsers(LIMITS.cart)
+  @ApiOperation({ summary: 'Use a discount code' })
+  async setDiscount(
+    @CurrentShopper() shopper: Shopper,
+    @Body(new StoreInput(codeSchema)) { code }: { code: string },
+    @Req() request: Request,
+    @FromBrowser() browser: Browser | null,
+  ) {
+    const cart = await this.cart.setDiscount(
+      ownerOf(shopper),
+      code,
+      clientIp(request),
+    );
+    browser?.keepCart();
+    return cart;
+  }
+
+  @Delete('discount')
+  @LimitBrowsers(LIMITS.cart)
+  @ApiOperation({ summary: 'Go without the code' })
+  removeDiscount(@CurrentShopper() shopper: Shopper) {
+    return this.cart.removeDiscount(ownerOf(shopper));
   }
 
   @Post('merge')

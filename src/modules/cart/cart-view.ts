@@ -10,6 +10,8 @@ import {
   type SkuKey,
 } from '../catalog/sku.js';
 
+import { subtotalOf, type PricedLine } from '../promotions/discount-rules.js';
+
 /** A line of a bag with what the shop can do about it now. */
 export interface BagLine {
   sku: CatalogSku;
@@ -39,8 +41,23 @@ export function bagLines(
   });
 }
 
+/** What price rules look at: only what can be bought. */
+export const pricedLines = (lines: BagLine[]): PricedLine[] =>
+  lines
+    .filter(({ offer }) => offer.status === 'ok')
+    .map(({ offer, qty }) => ({
+      price: offer.price,
+      onSale: offer.onSale,
+      qty,
+    }));
+
 /** The bag as the shop shows it, at today's prices. What can't be bought stays in it and costs 0. */
-export function toCartView(catalog: Catalog, id: string, lines: BagLine[]) {
+export function toCartView(
+  catalog: Catalog,
+  id: string,
+  lines: BagLine[],
+  discount: { code: string; amount: number } | null,
+) {
   const rows = lines.map(({ sku, offer, qty, seenPrice }) => {
     const ok = offer.status === 'ok';
     return {
@@ -56,14 +73,19 @@ export function toCartView(catalog: Catalog, id: string, lines: BagLine[]) {
       stockStatus: offer.stockStatus,
     };
   });
-  const subtotal = money(
-    rows.reduce((sum, row) => sum + row.lineTotal.amount, 0),
-  );
+  const subtotal = subtotalOf(pricedLines(lines));
   return {
     id,
     lines: rows,
     // The delivery fee needs an address: it comes in at checkout.
-    pricing: { subtotal, total: subtotal },
+    pricing: {
+      subtotal: money(subtotal),
+      discount: discount && {
+        code: discount.code,
+        amount: money(discount.amount),
+      },
+      total: money(subtotal - (discount?.amount ?? 0)),
+    },
     warnings: lines
       .filter(({ offer, qty, wanted }) => offer.status === 'ok' && qty < wanted)
       .map(({ sku, qty, wanted }) => ({

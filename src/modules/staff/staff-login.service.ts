@@ -61,8 +61,11 @@ export class StaffLoginService {
 
     const staff = await this.prisma.staff.findUnique({ where: { email } });
     // Unknown email: verify() checks against a dummy hash, so it takes as long.
-    const matches = await this.passwords.verify(password, staff?.passwordHash);
-    if (!staff || !matches || staff.disabledAt)
+    const matches = await this.passwords.verify(
+      password,
+      staff?.passwordHash ?? undefined,
+    );
+    if (!staff?.passwordHash || !matches || staff.disabledAt)
       throw new StoreError(
         401,
         'INVALID_CREDENTIALS',
@@ -81,7 +84,24 @@ export class StaffLoginService {
       challengeId,
       expiresAt: Date.now() + CHALLENGE_TTL,
       codeRequired: this.twoStep,
+      ...(await this.enrollment(staff)),
     };
+  }
+
+  /**
+   * After an invitation or a reset there is no authenticator app yet: the answer to the password
+   * then holds the key for one, and the first right code turns it on. Only for a day, and only
+   * while there is none: a stolen password alone never replaces an app.
+   */
+  private async enrollment(staff: Staff) {
+    if (!this.twoStep || !(await this.isEnrolling(staff))) return {};
+    const { secret, uri } = await this.mfa.enroll(staff.id, staff.email);
+    return { enroll: { key: secret, uri } };
+  }
+
+  private async isEnrolling({ id, enrollUntil }: Staff): Promise<boolean> {
+    if (!enrollUntil || enrollUntil <= new Date()) return false;
+    return !(await this.mfa.isEnrolled(id));
   }
 
   /** The staff member, once the code is right. The challenge is then used up. */
@@ -119,6 +139,7 @@ export class StaffLoginService {
   private async codeMatches(staff: Staff, code = ''): Promise<boolean> {
     if (!this.twoStep) return true;
     if (this.devCode && code === this.devCode) return true;
+    if (await this.isEnrolling(staff)) return this.mfa.confirm(staff.id, code);
     return this.mfa.verifyTotp(staff.id, code);
   }
 }

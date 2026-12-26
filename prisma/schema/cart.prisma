@@ -3,13 +3,15 @@
 /// A customer's bag on all their devices, or a guest's on one device. Only the wish is stored: the
 /// price, and how many can be had, come from the catalogue each time the bag is shown.
 model Cart {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String?  @unique @db.Uuid
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String?  @unique @db.Uuid
   /// SHA-256 of the storefront's bag id (x-cart-session): who knows that id owns the bag.
-  sessionHash String?  @unique
+  sessionHash  String?  @unique
   /// 30 days after the last change.
-  expiresAt   DateTime
-  createdAt   DateTime @default(now())
+  expiresAt    DateTime
+  /// The code the customer typed; checked again each time the bag is shown.
+  discountCode String?
+  createdAt    DateTime @default(now())
 
   user  User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
   lines CartLine[]

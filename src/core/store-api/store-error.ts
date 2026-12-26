@@ -5,6 +5,8 @@ interface StoreErrorOptions {
   fieldErrors?: Record<string, string[]>;
   /** Seconds until it is worth trying again (sent as Retry-After). */
   retryAfter?: number;
+  /** What the client needs to explain it: the least amount for a code, the products in the way. */
+  meta?: Record<string, unknown>;
 }
 
 /**
@@ -44,8 +46,20 @@ export const unavailable = (message: string) =>
   new StoreError(503, 'UNAVAILABLE', message);
 
 /** A request that clashes with how things are now; `code` says how. */
-export const conflict = (code: string, message: string) =>
-  new StoreError(409, code, message);
+export const conflict = (
+  code: string,
+  message: string,
+  meta?: Record<string, unknown>,
+) => new StoreError(409, code, message, meta && { meta });
+
+/** A request that is well formed and still can't be done; `code` says why. */
+export const refused = (
+  code: string,
+  message: string,
+  meta?: Record<string, unknown>,
+) => new StoreError(422, code, message, meta && { meta });
+
+export const forbidden = () => new StoreError(403, 'FORBIDDEN', 'Forbidden.');
 
 export const versionConflict = (what: string) =>
   conflict('VERSION_CONFLICT', `This ${what} was changed by someone else.`);

@@ -9,5 +9,8 @@ export const addItemSchema = z.object({
 });
 export const setQtySchema = z.object({ qty });
 
+/** Anything can be typed; what is no code is a wrong one. */
+export const codeSchema = z.object({ code: z.string().trim().min(1).max(40) });
+
 export type AddItem = z.output<typeof addItemSchema>;
 export type SetQty = z.output<typeof setQtySchema>;

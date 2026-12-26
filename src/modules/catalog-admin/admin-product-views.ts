@@ -33,7 +33,13 @@ export const isDeletable = (
   product: Pick<CatalogProduct, 'status' | 'everPublished'>,
 ) => product.status === 'draft' && !product.everPublished;
 
-/** Everything the editor shows. */
+const barcodeOf = (
+  { skus }: CatalogProduct,
+  { colour, size }: { colour: string; size: string },
+) =>
+  skus.find((sku) => sku.colour === colour && sku.size === size)?.barcode ?? '';
+
+/** Everything the editor shows. What it costs the shop has a call of its own. */
 export const toAdminDetail = (product: CatalogProduct) => ({
   id: product.id,
   version: product.version,
@@ -55,8 +61,18 @@ export const toAdminDetail = (product: CatalogProduct) => ({
   compareAtPrice: product.compareAtPrice,
   seoTitle: product.seoTitle ?? '',
   seoDescription: product.seoDescription ?? '',
+  details: product.details,
+  care: product.care,
+  modelInfo:
+    product.modelSize && product.modelHeightCm
+      ? { sizeWorn: product.modelSize, heightCm: product.modelHeightCm }
+      : null,
+  publishAt: product.publishAt?.toISOString() ?? null,
   lowStockThreshold: product.lowStockThreshold,
-  stock: stockLines(product),
+  stock: stockLines(product).map((line) => ({
+    ...line,
+    barcode: barcodeOf(product, line),
+  })),
   photos: product.photos.map((photo) => ({
     mediaId: photo.mediaId,
     colour: photo.colour,
@@ -73,15 +89,20 @@ export const toAdminRow = (catalog: Catalog, product: CatalogProduct) => ({
   slug: product.slug,
   name: product.name,
   status: product.status,
+  version: product.version,
   price: money(product.price),
+  compareAtPrice: product.compareAtPrice ? money(product.compareAtPrice) : null,
   image: coverOf(product).main ?? null,
   category: {
     id: product.categoryPath,
     name: categoryLabel(catalog, product.categoryPath),
   },
   stock: stockToRefill(product),
+  /** All its colours and sizes together. */
+  stockQty: product.skus.reduce((sum, { qty }) => sum + qty, 0),
   skuCount: product.colours.length * product.sizes.length,
   updatedAt: product.updatedAt.toISOString(),
+  publishAt: product.publishAt?.toISOString() ?? null,
   deletable: isDeletable(product),
 });
 
@@ -91,6 +112,8 @@ export function toExportRow(catalog: Catalog, product: CatalogProduct) {
     image: _image,
     skuCount: _skuCount,
     deletable: _deletable,
+    version: _version,
+    publishAt: _publishAt,
     ...row
   } = toAdminRow(catalog, product);
   return {
@@ -98,9 +121,6 @@ export function toExportRow(catalog: Catalog, product: CatalogProduct) {
     type: product.productType,
     fit: product.fit ?? '',
     season: product.season ?? '',
-    compareAtPrice: product.compareAtPrice
-      ? money(product.compareAtPrice)
-      : null,
     colours: product.colours,
     sizes: product.sizes,
   };

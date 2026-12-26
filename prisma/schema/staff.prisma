@@ -1,15 +1,5 @@
 // Staff of the admin console and what they did (src/modules/staff). Separate from customers (User).
 
-enum StaffRole {
-  owner
-  admin
-  catalogManager
-  orderManager
-  support
-  contentEditor
-  viewer
-}
-
 enum StaffTheme {
   light
   dark
@@ -19,19 +9,47 @@ enum StaffTheme {
 /// A staff member. Signs in with email + password, then a code from an authenticator app
 /// (MfaAuthenticator, keyed by this id).
 model Staff {
-  id           String      @id @default(uuid())
-  name         String
+  id                  String      @id @default(uuid())
+  name                String
   /// Lowercase.
-  email        String      @unique
-  role         StaffRole
+  email               String      @unique
+  /// A built-in role (staff/permissions.ts) or the id of a CustomRole.
+  role                String
   /// From @nestjs/authentication's PasswordHasher: $scrypt$ln=…,r=…,p=…$<salt>$<hash>
-  passwordHash String
-  theme        StaffTheme?
-  disabledAt   DateTime?
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  /// Null: invited, and no password chosen yet.
+  passwordHash        String?
+  theme               StaffTheme?
+  disabledAt          DateTime?
+  /// SHA-256 of the token in the invitation email; works once.
+  inviteHash          String?     @unique
+  inviteExpiresAt     DateTime?
+  lastSignInAt        DateTime?
+  /// Until then the next sign-in may set up a new authenticator app (after an invitation or a reset).
+  enrollUntil         DateTime?
+  /// What they arranged for themselves: favourites, hidden menu entries, saved views (staff/workspace.ts).
+  workspace           Json        @default("{}")
+  /// Notifications up to then are read.
+  notificationsReadAt DateTime    @default(now())
+  version             Int         @default(1)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
 
-  sessions AuthSession[]
+  sessions       AuthSession[]
+  assignedOrders Order[]
+  tasks          Task[]
+}
+
+/// A role the owner made. `permissions` are codes of staff/permissions.ts.
+model CustomRole {
+  id          String    @id
+  name        String
+  permissions String[]
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt   DateTime?
+  deletedBy   String?
 }
 
 enum AuditAction {
@@ -45,23 +63,39 @@ enum AuditAction {
   refusedStatus
   signedIn
   signedOut
+  approved
+  rejected
+  blocked
+  unblocked
+  invited
+  settled
+  received
+  imported
+  exported
+  changedPassword
+  copied
+  restored
+  erased
+  joined
 }
 
 /// The audit log. The actor is copied in, so entries stay readable after a staff member leaves.
 model AuditEntry {
-  id          String      @id @default(uuid()) @db.Uuid
-  at          DateTime    @default(now())
-  actorId     String
-  actorName   String
-  actorRole   StaffRole
-  action      AuditAction
-  entityType  String
-  entityId    String
-  entityLabel String
+  id            String      @id @default(uuid()) @db.Uuid
+  at            DateTime    @default(now())
+  actorId       String
+  actorName     String
+  actorRole     String
+  /// The name of an own role; null for a built-in one.
+  actorRoleName String?
+  action        AuditAction
+  entityType    String
+  entityId      String
+  entityLabel   String
   /// [{ field, before, after }]. Never secrets.
-  changes     Json        @default("[]")
-  ip          String?
-  userAgent   String?
+  changes       Json        @default("[]")
+  ip            String?
+  userAgent     String?
 
   @@index([at])
   @@index([entityType, entityId, at])

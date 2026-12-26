@@ -10,8 +10,8 @@ const inOrder = <T>(rows: T[]) =>
 
 /**
  * What the shop can't do without, in production too: colours, sizes and the other choices, size
- * guides, the category tree, and the home page, menu, announcement and delivery settings. Only adds
- * what is missing, so running it again never undoes a change.
+ * guides, the category tree, and the home page, menu, announcement, delivery and store settings.
+ * Only fills what is empty: staff rename and remove these, and what they removed must not come back.
  */
 export async function seedShop(prisma: PrismaClient): Promise<void> {
   await prisma.$transaction(async (tx) => {
@@ -22,35 +22,32 @@ export async function seedShop(prisma: PrismaClient): Promise<void> {
     });
 
     const skipDuplicates = true;
+    const ifEmpty = async (
+      count: Promise<number>,
+      fill: () => Promise<{ count: number }>,
+    ) => ((await count) === 0 ? fill() : { count: 0 });
     const added = {
-      colours: await tx.colour.createMany({
-        data: inOrder(COLOURS),
-        skipDuplicates,
-      }),
-      fits: await tx.fit.createMany({ data: inOrder(FITS), skipDuplicates }),
-      seasons: await tx.season.createMany({
-        data: inOrder(SEASONS),
-        skipDuplicates,
-      }),
-      types: await tx.productType.createMany({
-        data: inOrder(PRODUCT_TYPES),
-        skipDuplicates,
-      }),
-      sizes: await tx.sizeSet.createMany({
-        data: inOrder(
-          Object.entries(SIZE_SETS).map(([id, sizes]) => ({ id, sizes })),
-        ),
-        skipDuplicates,
-      }),
-      guides: await tx.sizeGuide.createMany({
-        data: inOrder(SIZE_GUIDES),
-        skipDuplicates,
-      }),
-      // All or nothing: staff rename and remove categories, and those must not come back.
-      categories:
-        (await tx.category.count()) === 0
-          ? await tx.category.createMany({ data: inOrder(CATEGORIES) })
-          : { count: 0 },
+      colours: await ifEmpty(tx.colour.count(), () =>
+        tx.colour.createMany({ data: inOrder(COLOURS) }),
+      ),
+      fits: await ifEmpty(tx.fit.count(), () =>
+        tx.fit.createMany({ data: inOrder(FITS) }),
+      ),
+      seasons: await ifEmpty(tx.season.count(), () =>
+        tx.season.createMany({ data: inOrder(SEASONS) }),
+      ),
+      types: await ifEmpty(tx.productType.count(), () =>
+        tx.productType.createMany({ data: inOrder(PRODUCT_TYPES) }),
+      ),
+      sizes: await ifEmpty(tx.sizeSet.count(), () =>
+        tx.sizeSet.createMany({ data: inOrder(SIZE_SETS) }),
+      ),
+      guides: await ifEmpty(tx.sizeGuide.count(), () =>
+        tx.sizeGuide.createMany({ data: inOrder(SIZE_GUIDES) }),
+      ),
+      categories: await ifEmpty(tx.category.count(), () =>
+        tx.category.createMany({ data: inOrder(CATEGORIES) }),
+      ),
       settings: await tx.siteSetting.createMany({
         data: Object.entries(SETTINGS).map(([key, value]) => ({ key, value })),
         skipDuplicates,

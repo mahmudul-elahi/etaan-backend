@@ -14,12 +14,15 @@ export function deliveryTo(setting: DeliverySetting, districtCode: string) {
   return zone;
 }
 
-/** Free from a certain amount of items. */
+/** Free from a certain amount of items, after any discount. */
+export const isDeliveredFree = (
+  { freeShippingThreshold }: DeliverySetting,
+  items: number,
+) => items >= freeShippingThreshold;
+
 export const deliveryFee = (
   setting: DeliverySetting,
   districtCode: string,
-  subtotal: number,
+  items: number,
 ) =>
-  subtotal >= setting.freeShippingThreshold
-    ? 0
-    : deliveryTo(setting, districtCode).fee;
+  isDeliveredFree(setting, items) ? 0 : deliveryTo(setting, districtCode).fee;

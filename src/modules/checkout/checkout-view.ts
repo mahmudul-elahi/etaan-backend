@@ -28,15 +28,27 @@ export const addressIn = ({
 }: Pick<FullCheckout, 'address'>): Address | null =>
   addressSchema.safeParse(address).data ?? null;
 
-/** The money at the agreed prices. The fee is null until there is an address. */
+/**
+ * The money the customer was shown last. The fee is null until there is an address; one from before
+ * fees were kept is worked out again.
+ */
 export function amountsOf(checkout: FullCheckout, { delivery }: CheckoutRules) {
   const subtotal = checkout.lines.reduce(
     (sum, { price, qty }) => sum + price * qty,
     0,
   );
+  const { discountCode: code, discountAmount: amount } = checkout;
+  const items = subtotal - amount;
   const address = addressIn(checkout);
-  const fee = address && deliveryFee(delivery, address.districtCode, subtotal);
-  return { subtotal, fee, total: subtotal + (fee ?? 0) };
+  const fee =
+    address &&
+    (checkout.fee ?? deliveryFee(delivery, address.districtCode, items));
+  return {
+    subtotal,
+    discount: code === null ? null : { code, amount },
+    fee,
+    total: items + (fee ?? 0),
+  };
 }
 
 /**
@@ -56,6 +68,24 @@ export function needsPhoneCode(
   return !isConfirmed;
 }
 
+/** The items, at the prices the customer was shown. */
+export const shownLines = (
+  catalog: Catalog,
+  { lines }: Pick<FullCheckout, 'lines'>,
+) =>
+  lines.flatMap((line) => {
+    const sku = skuNow(catalog, line);
+    if (!sku) return [];
+    return [
+      {
+        ...toLineItem(catalog, sku),
+        qty: line.qty,
+        unitPrice: money(line.price),
+        lineTotal: money(line.price * line.qty),
+      },
+    ];
+  });
+
 /** What the storefront's three screens show. `step` is the first one that isn't finished. */
 export function toSession(
   catalog: Catalog,
@@ -64,7 +94,7 @@ export function toSession(
   user: User | null,
 ) {
   const address = addressIn(checkout);
-  const { subtotal, fee, total } = amountsOf(checkout, rules);
+  const { subtotal, discount, fee, total } = amountsOf(checkout, rules);
   const { codMaxAmount } = rules.checkout;
   const canPayCash = total <= codMaxAmount;
   const zone = address && deliveryTo(rules.delivery, address.districtCode);
@@ -78,18 +108,7 @@ export function toSession(
     orderId: checkout.order?.id ?? null,
     step: !address ? 'address' : paymentDone ? 'review' : 'payment',
     heldUntil: checkout.heldUntil.toISOString(),
-    lines: checkout.lines.flatMap((line) => {
-      const sku = skuNow(catalog, line);
-      if (!sku) return [];
-      return [
-        {
-          ...toLineItem(catalog, sku),
-          qty: line.qty,
-          unitPrice: money(line.price),
-          lineTotal: money(line.price * line.qty),
-        },
-      ];
-    }),
+    lines: shownLines(catalog, checkout),
     address,
     customer: user && {
       name: `${user.firstName} ${user.lastName}`.trim(),
@@ -103,6 +122,10 @@ export function toSession(
     },
     pricing: {
       subtotal: money(subtotal),
+      discount: discount && {
+        code: discount.code,
+        amount: money(discount.amount),
+      },
       delivery: fee === null ? null : money(fee),
       total: money(total),
     },

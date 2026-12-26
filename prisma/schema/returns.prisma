@@ -1,0 +1,79 @@
+// Returns, exchanges and refunds (src/modules/returns). A refund is a record of money staff sent by
+// hand.
+
+enum ReturnKind {
+  return
+  exchange
+}
+
+enum ReturnStatus {
+  open
+  received
+  refunding
+  done
+  cancelled
+}
+
+enum RefundStatus {
+  requested
+  approved
+  rejected
+  paid
+}
+
+enum RefundMethod {
+  bkash
+  nagad
+  cash
+}
+
+model ReturnCase {
+  id           String       @id
+  /// "RT-" and 8 random digits.
+  number       String       @unique
+  orderId      String
+  kind         ReturnKind
+  status       ReturnStatus @default(open)
+  note         String       @default("")
+  cancelReason String?
+  createdAt    DateTime     @default(now())
+  version      Int          @default(1)
+
+  refundAmount      Int?
+  refundMethod      RefundMethod?
+  /// The customer's bKash or Nagad number: personal, never in the audit log.
+  refundNumber      String?
+  refundStatus      RefundStatus?
+  refundRequestedBy String?
+  refundDecidedBy   String?
+  refundReference   String?
+  refundPaidAt      DateTime?
+
+  exchangeOrderId String? @unique
+
+  order         Order        @relation("ReturnedOrder", fields: [orderId], references: [id], onDelete: Cascade)
+  exchangeOrder Order?       @relation("ExchangeOrder", fields: [exchangeOrderId], references: [id], onDelete: SetNull)
+  lines         ReturnLine[]
+
+  @@index([orderId])
+  @@index([createdAt])
+}
+
+model ReturnLine {
+  returnId    String
+  position    Int
+  orderLineId String
+  qty         Int
+  /// An id of the list "return-reasons".
+  reason      String
+  /// Null until the parcel is back.
+  restocked   Boolean?
+  /// Exchange: what they get instead.
+  newSkuId    String?
+
+  case      ReturnCase @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  orderLine OrderLine  @relation(fields: [orderLineId], references: [id], onDelete: Restrict)
+
+  @@id([returnId, position])
+  @@index([orderLineId])
+}

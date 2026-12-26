@@ -1,0 +1,33 @@
+// Discount codes (src/modules/promotions). Flash sales are in catalog.prisma.
+
+enum DiscountKind {
+  percent
+  amount
+  free_delivery
+}
+
+model Discount {
+  id               String       @id
+  /// Capitals and digits. One outside the bin has it.
+  code             String
+  kind             DiscountKind
+  /// Percent, or poisha; 0 for free delivery.
+  value            Int
+  maxDiscount      Int?
+  minSpend         Int?
+  startsAt         DateTime
+  endsAt           DateTime?
+  usageLimit       Int?
+  perPhoneLimit    Int?
+  excludeSaleItems Boolean      @default(false)
+  active           Boolean      @default(true)
+  version          Int          @default(1)
+  createdAt        DateTime     @default(now())
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt        DateTime?
+  deletedBy        String?
+
+  orders Order[]
+
+  @@index([code])
+}

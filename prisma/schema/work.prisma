@@ -1,0 +1,52 @@
+// The bell and the tasks of the staff console (src/modules/notifications, src/modules/tasks).
+
+enum NotificationKind {
+  order
+  lowStock
+  refund
+  payout
+  unfinished
+  task
+}
+
+/// Kept for 30 days. Labels never hold a name, a phone number or an address.
+model Notification {
+  id       String           @id @default(uuid()) @db.Uuid
+  kind     NotificationKind
+  targetId String
+  label    String
+  /// Only for this person (tasks); null: for everyone with the permission of its kind.
+  staffId  String?
+  at       DateTime         @default(now())
+
+  @@index([at])
+}
+
+enum TaskAbout {
+  orders
+  products
+  customers
+}
+
+model Task {
+  id         String     @id
+  text       String
+  dueAt      DateTime?
+  personId   String
+  by         String
+  aboutKind  TaskAbout?
+  aboutId    String?
+  doneAt     DateTime?
+  /// They were told that its time has come.
+  remindedAt DateTime?
+  version    Int        @default(1)
+  createdAt  DateTime   @default(now())
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt  DateTime?
+  deletedBy  String?
+
+  person Staff @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@index([personId])
+  @@index([aboutKind, aboutId])
+}

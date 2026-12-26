@@ -39,14 +39,13 @@ export function holdTimes(
   return { holdStartedAt, heldUntil: new Date(until) };
 }
 
-/** Whether the shop sells all of these and nobody else holds them. */
-export async function areFree(
+/** How many pieces of each of these other open checkouts hold. */
+export async function heldByOthers(
   tx: Prisma.TransactionClient,
-  catalog: Catalog,
   checkoutId: string | null,
-  lines: (SkuKey & { qty: number })[],
+  lines: SkuKey[],
   now: Date,
-): Promise<boolean> {
+): Promise<(line: SkuKey) => number> {
   const held = await tx.checkoutLine.groupBy({
     by: ['productId', 'colour', 'size'],
     where: {
@@ -59,10 +58,21 @@ export async function areFree(
     },
     _sum: { qty: true },
   });
+  return (line) => held.find((row) => sameSku(row, line))?._sum.qty ?? 0;
+}
+
+/** Whether the shop sells all of these and nobody else holds them. */
+export async function areFree(
+  tx: Prisma.TransactionClient,
+  catalog: Catalog,
+  checkoutId: string | null,
+  lines: (SkuKey & { qty: number })[],
+  now: Date,
+): Promise<boolean> {
+  const held = await heldByOthers(tx, checkoutId, lines, now);
   return lines.every((line) => {
     const sku = findSku(catalog, line);
     if (!sku || line.qty > offerOf(catalog, sku, now).maxQty) return false;
-    const others = held.find((row) => sameSku(row, line))?._sum.qty ?? 0;
-    return sku.qty - others >= line.qty;
+    return sku.qty - held(line) >= line.qty;
   });
 }

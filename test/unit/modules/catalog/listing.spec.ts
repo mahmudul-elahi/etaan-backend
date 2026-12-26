@@ -18,6 +18,7 @@ const row = (code: string, name: string, position = 0) => ({
   code,
   name,
   position,
+  hidden: false,
 });
 const options: ShopOptions = {
   colours: [{ ...row('white', 'White'), swatch: '#FFFFFF' }],
@@ -28,8 +29,8 @@ const options: ShopOptions = {
     { ...row('jeans', 'Jeans'), bottoms: true },
   ],
   sizeSets: [
-    { id: 'tops', sizes: ['S', 'M'], position: 0 },
-    { id: 'kids', sizes: ['30'], position: 1 },
+    { id: 'tops', name: '', sizes: ['S', 'M'], position: 0, hidden: false },
+    { id: 'kids', name: '', sizes: ['30'], position: 1, hidden: false },
   ],
   sizeGuides: [
     { id: 'tops', title: '', sizeSetId: 'tops', diagram: 'top' },
@@ -95,6 +96,10 @@ describe('product listing', () => {
       href: '/',
       startsAt: new Date('2026-12-20T00:00:00Z'),
       endsAt: new Date('2026-12-22T00:00:00Z'),
+      perCustomerLimit: 2,
+      version: 1,
+      deletedAt: null,
+      deletedBy: null,
       items: [{ flashSaleId: 'flash', productId: 'prd_1', price: 99_000 }],
     };
     const at = (now: Date) => priceAt({ sales: [sale] }, shirt, now);
@@ -157,7 +162,15 @@ describe('product listing', () => {
     const stocked = (qty: number) =>
       productStock(
         product({
-          skus: [{ productId: 'prd_1', colour: 'navy', size: 'M', qty }],
+          skus: [
+            {
+              productId: 'prd_1',
+              colour: 'navy',
+              size: 'M',
+              qty,
+              barcode: '',
+            },
+          ],
         }),
       );
     expect([0, 1, 5, 6].map(stocked)).toEqual([
@@ -169,11 +182,21 @@ describe('product listing', () => {
   });
 
   it('picks the size guide by sizes, then by kind of garment', () => {
-    const guide = (sizeSet: string, productType: string) =>
-      sizeGuideIdOf(options, { sizeSet, productType });
+    const guide = (
+      sizeSet: string,
+      productType: string,
+      sizeGuideId: string | null = null,
+    ) =>
+      sizeGuideIdOf(
+        { options, categoryByPath: new Map([['men/x', { sizeGuideId }]]) },
+        { sizeSet, productType, categoryPath: 'men/x', ageGroupPath: null },
+      );
     expect(guide('kids', 'jeans')).toBe('kids-bottoms');
     expect(guide('kids', 'shirt')).toBe('kids-tops');
     expect(guide('tops', 'jeans')).toBe('tops');
+    expect(guide('kids', 'jeans', 'tops')).toBe('tops');
+    // Not there any more.
+    expect(guide('kids', 'jeans', 'gone')).toBe('kids-bottoms');
   });
 
   it('still shows a colour that left the list', () => {

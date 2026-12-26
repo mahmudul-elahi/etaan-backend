@@ -46,7 +46,7 @@ $ npm run start:prod
 
 ## Storefront API
 
-`/api` without a version serves `etaan-frontend` in that project's own contract: `{ data, meta? }`, and errors as `{ error: { status, code, message, fieldErrors?, requestId } }`. It covers customer sign-in and account, catalogue, search, content, newsletter, the bag, checkout and orders, and the staff console (products, stock, photos, categories, page SEO, orders, audit log, overview). `/api/v1` is separate and unchanged.
+`/api` without a version serves `etaan-frontend` in that project's own contract: `{ data, meta? }`, and errors as `{ error: { status, code, message, fieldErrors?, requestId } }`. It covers customer sign-in and account, catalogue, search, content, newsletter, the bag, checkout and orders, and the whole staff console: products, stock, purchases, orders, billing, couriers, returns, customers, promotions, content, reports, staff and their tasks. `/api/v1` is separate and unchanged.
 
 To run both projects:
 
@@ -117,7 +117,16 @@ npm run staff -- list
 - **Messages** (SMS and email to the customer when an order is confirmed, shipped or cancelled; email to `SHOP_EMAILS` about a new one) are saved with the change they are about, in `OrderMessage`, and sent by the worker. One that fails never undoes the order; `status` and `error` say what became of it. An SMS that may have arrived is not sent again.
 - **Without `ALPHA_SMS_API_KEY`** a live server sends no SMS: customers hear by email if they gave one, and asking for a code by SMS answers 503 `OTP_UNAVAILABLE`.
 - **SMS budget:** `SMS_PER_DAY` caps codes and order messages together. `SHOP_EMAILS` hears when 80% are used.
-- **Scheduled tasks** run where workers run: sending messages the queue lost (every minute), removing old bags and checkouts (hourly) and product photos nothing uses after 7 days (daily). `UPKEEP_ENABLED=false` turns them off.
+- **Scheduled tasks** run where workers run: sending messages the queue lost (every minute), whatever becomes due (planned products, monthly expenses, reminders; every minute), removing old bags and checkouts (hourly), photo uploads nobody confirmed after 7 days and what was in the bin for 30 days (daily). `UPKEEP_ENABLED=false` turns them off.
+
+### The staff console
+
+- **Money** is only written down; no call moves any. A payment is never changed: a mistake gets a second one the other way. `Order.paid` and `Order.money` always come from `recordPayment` (`billing/payments.ts`).
+- **Stock** changes only through `moveStock` (`stock/stock-moves.ts`), which writes the stock history with it.
+- **Invoices** are numbered without gaps when an order is confirmed, with the VAT number and rate of that day (settings, `invoice`).
+- **The bin** keeps deleted things for 30 days. Orders, payments, invoices, payouts, stock history and the audit log can't be deleted.
+- **People who didn't finish a checkout** are shown to staff after an hour and deleted after 7 days. What erasing a customer blanks in orders and invoices is the list `BLANK` in `customers/customer-privacy.service.ts`.
+- **Rights** of each built-in role are in `staff/permissions.ts`; own roles are in the database. What a product costs is for the owner and admins only.
 
 ### Product photos
 
@@ -136,7 +145,7 @@ After the first deployment, seed the shop once: `docker compose -f docker-compos
 
 A **test server** is the same deployment with its own `.env`: `NODE_ENV=development` (the seeder then adds the demo data), `STAFF_DEV_CODE` for the staff's second step, and no `ALPHA_SMS_API_KEY` or `SMTP_HOST`, so messages and their codes are printed to the log instead of sent: `docker compose -f docker-compose.prod.yml logs -f api worker`.
 
-[docs/FRONTEND-REPLY.md](docs/FRONTEND-REPLY.md) answers the storefront's handoff, and [docs/FRONTEND-FIXES.md](docs/FRONTEND-FIXES.md) lists what the storefront still needs, and [docs/FRONTEND-2FA.md](docs/FRONTEND-2FA.md) covers staff sign-in without the code.
+[docs/FRONTEND-REPLY.md](docs/FRONTEND-REPLY.md) answers the storefront's handoff, and [docs/FRONTEND-FIXES.md](docs/FRONTEND-FIXES.md) lists what the storefront still needs, [docs/FRONTEND-ADMIN-CALLS.md](docs/FRONTEND-ADMIN-CALLS.md) goes with the calls of the staff console, and [docs/FRONTEND-2FA.md](docs/FRONTEND-2FA.md) covers staff sign-in without the code.
 
 ## Run tests
 

@@ -28,12 +28,25 @@ import { UsersModule } from './modules/users/users.module.js';
 import { CartModule } from './modules/cart/cart.module.js';
 import { CatalogAdminModule } from './modules/catalog-admin/catalog-admin.module.js';
 import { CatalogModule } from './modules/catalog/catalog.module.js';
+import { BillingModule } from './modules/billing/billing.module.js';
 import { CheckoutModule } from './modules/checkout/checkout.module.js';
 import { ContentModule } from './modules/content/content.module.js';
+import { CustomersModule } from './modules/customers/customers.module.js';
+import { ExpensesModule } from './modules/expenses/expenses.module.js';
+import { ItemKindsModule } from './modules/items/item-kinds.js';
+import { ItemsModule } from './modules/items/items.module.js';
+import { ListsModule } from './modules/lists/lists.module.js';
+import { MessagesModule } from './modules/messages/messages.module.js';
+import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
 import { OverviewModule } from './modules/overview/overview.module.js';
+import { PromotionsModule } from './modules/promotions/promotions.module.js';
 import { staffMfaOptions } from './modules/staff/mfa-options.js';
+import { ReportsModule } from './modules/reports/reports.module.js';
+import { ReturnsModule } from './modules/returns/returns.module.js';
 import { StaffModule } from './modules/staff/staff.module.js';
+import { StockModule } from './modules/stock/stock.module.js';
+import { TasksModule } from './modules/tasks/tasks.module.js';
 import { StoreAuthModule } from './modules/store-auth/store-auth.module.js';
 import { ObserveModule } from './core/config/observe.js';
 
@@ -78,9 +91,19 @@ import { ObserveModule } from './core/config/observe.js';
     // Locks.withLock() and @OnOneInstance(), held in Redis (RedisLockStore) across every instance.
     LocksModule.forRoot(),
     // Idempotency-Key header on routes marked @Idempotent(): a retry gets the first result.
-    // Records live in Redis (RedisIdempotencyStore); keys are per signed-in user.
-    IdempotencyModule.forRoot({
-      scope: { http: (req: { user?: { id?: string } }) => req.user?.id },
+    // Records live in Redis (RedisIdempotencyStore), sealed: answers name customers. Keys are per
+    // signed-in user or staff member.
+    IdempotencyModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) => ({
+        scope: {
+          http: (req: {
+            user?: { id?: string };
+            staffMember?: { staff: { id: string } };
+          }) => req.staffMember?.staff.id ?? req.user?.id,
+        },
+        encryption: { keys: [config.get('OTP_SECRET', { infer: true })] },
+      }),
     }),
     // Queue processors, unless this process is the HTTP-only API (APP_ROLE=api).
     ConditionalModule.registerWhen(WorkersModule, runsWorkers),
@@ -125,6 +148,7 @@ import { ObserveModule } from './core/config/observe.js';
     HealthModule,
 
     // ---- Storefront API: /api without a version, in the storefront's own contract (@StoreController) ----
+    ItemKindsModule,
     StoreAuthModule,
     CatalogModule,
     ContentModule,
@@ -134,6 +158,18 @@ import { ObserveModule } from './core/config/observe.js';
     StaffModule,
     CatalogAdminModule,
     OverviewModule,
+    ItemsModule,
+    PromotionsModule,
+    ListsModule,
+    CustomersModule,
+    BillingModule,
+    ReturnsModule,
+    StockModule,
+    ExpensesModule,
+    TasksModule,
+    MessagesModule,
+    NotificationsModule,
+    ReportsModule,
   ],
   providers: [
     // Every JSON response as { success, statusCode, data, timestamp }; errors in the same shape.

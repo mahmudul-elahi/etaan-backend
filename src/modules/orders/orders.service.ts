@@ -6,15 +6,21 @@ import { newId } from '../../core/store-api/new-id.js';
 import { notFound, rateLimited } from '../../core/store-api/store-error.js';
 import { WithMeta } from '../../core/store-api/store-envelope.interceptor.js';
 import type { Order, Prisma, User } from '../../generated/prisma/client.js';
-import type { PaymentMethod } from '../../generated/prisma/enums.js';
+import type {
+  OrderSource,
+  PaymentMethod,
+} from '../../generated/prisma/enums.js';
 import type { Catalog, CatalogSku } from '../catalog/catalog.types.js';
-import { photoOf } from '../catalog/sku.js';
-import { colourOf } from '../catalog/shop-options.js';
-import { toFileId } from '../media/media-id.js';
+import { customerFor } from '../customers/customer-records.js';
+import { recordMediaUse } from '../media/media-use.js';
+import { notify } from '../notifications/notify.js';
+import { moveStock } from '../stock/stock-moves.js';
 import type { Shopper } from '../store-auth/shopper.guard.js';
 import type { Address } from './address.js';
 import { OrderMessagesService } from './order-messages.service.js';
-import { takeStock } from './order-stock.js';
+import { snapshotOf } from './order-lines.js';
+import { moneyOf } from './order-money.js';
+import type { Amounts } from './order-pricing.js';
 import {
   orderRows,
   summaryRows,
@@ -34,11 +40,14 @@ type Tx = Prisma.TransactionClient;
 const MAX_TRACK_TRIES = 5;
 const TRACK_WINDOW = 10 * 60_000;
 
-/** A checkout that passed every check. */
+/** An order that passed every check, from a checkout or from staff. */
 export interface NewOrder {
-  checkoutId: string;
-  userId: string | null;
-  sessionHash: string | null;
+  source: OrderSource;
+  /** The staff member who took it; null: the customer placed it in the shop. */
+  by: string | null;
+  checkoutId?: string;
+  userId?: string | null;
+  sessionHash?: string | null;
   address: Address;
   paymentMethod: PaymentMethod;
   delivery: {
@@ -46,9 +55,11 @@ export interface NewOrder {
     name: string;
     etaDays: { min: number; max: number };
   };
-  lines: { sku: CatalogSku; qty: number; price: number }[];
-  subtotal: number;
-  deliveryFee: number;
+  lines: { sku: CatalogSku; qty: number; price: number; onSale: boolean }[];
+  amounts: Amounts;
+  /** `code` is "" for one that staff gave. */
+  discount?: { id?: string; code: string; reason?: string } | null;
+  tags?: string[];
 }
 
 const orderNotFound = () => notFound('This order does not exist.');
@@ -67,54 +78,64 @@ export class OrdersService {
    * inside CatalogStore.exclusive: that is what keeps the last piece from being sold twice.
    */
   async create(tx: Tx, catalog: Catalog, input: NewOrder): Promise<Order> {
-    const { lines, delivery, subtotal, deliveryFee, address } = input;
-    const rows = lines.map(({ sku, qty, price }, position) => {
-      const { product, colour, size } = sku;
-      const { mediaId, src, alt, width, height } = photoOf(sku);
-      return {
-        position,
-        productId: product.id,
-        slug: product.slug,
-        name: product.name,
-        colour,
-        colourName: colourOf(catalog.options, colour).name,
-        size,
-        qty,
-        unitPrice: price,
-        mediaId,
-        src,
-        alt,
-        width,
-        height,
-      };
-    });
+    const { source, by, lines, delivery, address, amounts, discount } = input;
+    const rows = lines.map((line, position) => ({
+      position,
+      ...snapshotOf(catalog, line.sku, line),
+    }));
+    const customer = await customerFor(tx, address);
     const order = await tx.order.create({
       data: {
         id: newId('ord'),
         number: await freeNumber(tx),
+        source,
         checkoutId: input.checkoutId,
         userId: input.userId,
         sessionHash: input.sessionHash,
+        customerId: customer.id,
         paymentMethod: input.paymentMethod,
+        money: moneyOf('placed', { total: amounts.total, paid: 0 }),
         ...address,
         zone: delivery.id,
         zoneName: delivery.name,
         etaMin: delivery.etaDays.min,
         etaMax: delivery.etaDays.max,
-        subtotal,
-        deliveryFee,
-        total: subtotal + deliveryFee,
+        ...amounts,
+        discountCode: discount?.code,
+        discountId: discount?.id,
+        discountReason: discount?.reason,
+        tags: input.tags,
         lines: { createMany: { data: rows } },
         events: { create: { status: 'placed' } },
       },
     });
-    await takeStock(tx, rows);
-    await recordPhotos(tx, order.id, rows);
-    await this.messages.writeNewOrder(
+    await moveStock(
       tx,
-      order,
-      rows.reduce((sum, row) => sum + row.qty, 0),
+      rows.map((row) => ({ ...row, change: -row.qty })),
+      { reason: 'order', by, order },
     );
+    await recordPhotos(tx, order.id, rows);
+    // They called instead of finishing, or came back: nobody has to call them any more.
+    await tx.checkout.updateMany({
+      where: {
+        phone: address.phone,
+        status: 'open',
+        result: { not: 'ordered' },
+      },
+      data: { result: 'ordered', resultBy: by },
+    });
+    if (by === null) {
+      await notify(tx, {
+        kind: 'order',
+        targetId: order.id,
+        label: order.number,
+      });
+      await this.messages.writeNewOrder(
+        tx,
+        order,
+        rows.reduce((sum, row) => sum + row.qty, 0),
+      );
+    }
     return order;
   }
 
@@ -157,7 +178,7 @@ export class OrdersService {
     if (tries > MAX_TRACK_TRIES) throw rateLimited(TRACK_WINDOW / 1000);
     const order = await this.prisma.order.findUnique({
       where: { number: orderNumber },
-      include: { events: orderRows.events },
+      include: { events: orderRows.events, courierInfo: orderRows.courierInfo },
     });
     if (order?.phone !== phone) throw orderNotFound();
     // The right phone: looking again is no guess.
@@ -197,23 +218,13 @@ async function freeNumber(tx: Tx): Promise<string> {
 }
 
 /** The photos stay as long as the order does, whatever happens to the product. */
-async function recordPhotos(
+export const recordPhotos = (
   tx: Tx,
   orderId: string,
   lines: { mediaId: string }[],
-): Promise<void> {
-  const files = await tx.mediaFile.findMany({
-    where: {
-      id: { in: lines.flatMap(({ mediaId }) => toFileId(mediaId) ?? []) },
-    },
-    select: { id: true },
-  });
-  await tx.mediaUsage.createMany({
-    data: files.map(({ id }) => ({
-      mediaFileId: id,
-      entityType: 'order',
-      entityId: orderId,
-      field: 'lines',
-    })),
-  });
-}
+): Promise<void> =>
+  recordMediaUse(
+    tx,
+    { entityType: 'order', entityId: orderId, field: 'lines' },
+    lines.map(({ mediaId }) => mediaId),
+  );

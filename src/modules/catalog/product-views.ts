@@ -55,8 +55,6 @@ export function toDetail(catalog: Catalog, product: PricedProduct) {
     slug: product.slug,
     name: product.name,
     description: product.description,
-    ...(product.seoTitle && { seoTitle: product.seoTitle }),
-    ...(product.seoDescription && { seoDescription: product.seoDescription }),
     details: product.details,
     care: product.care,
     productType: labelled(options.productTypes, product.productType),
@@ -85,7 +83,7 @@ export function toDetail(catalog: Catalog, product: PricedProduct) {
       size,
     })),
     badges: badgesOf(catalog, product),
-    sizeGuideId: sizeGuideIdOf(options, product),
+    sizeGuideId: sizeGuideIdOf(catalog, product),
     categoryPaths: categoriesOf(product).map((path) => path.split('/')),
     breadcrumbs: category ? breadcrumbsOf(catalog, category) : [],
   };

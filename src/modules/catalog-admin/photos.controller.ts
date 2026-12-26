@@ -26,6 +26,9 @@ import {
 } from './photo-uploads.service.js';
 import { PHOTO_TYPE } from './product-photos.js';
 
+/** Photos of products and categories, and pictures for the content pages. */
+const UPLOADERS = ['products.edit', 'categories.edit', 'media.create'] as const;
+
 const photoBytes = raw({ type: PHOTO_TYPE, limit: MAX_BYTES });
 
 /** The photo itself as the body. Read only here, after the guards: nobody else's 3 MB count. */
@@ -46,7 +49,7 @@ export class PhotosController {
 
   @Post('admin/media/upload-url')
   @HttpCode(200)
-  @StaffCan('products.edit')
+  @StaffCan(...UPLOADERS)
   @ApiOperation({ summary: 'Step 1: announce a photo' })
   announce(
     @Body(new StoreInput(uploadRequestSchema))
@@ -59,7 +62,7 @@ export class PhotosController {
 
   @Put('admin/media/:id/upload')
   @HttpCode(204)
-  @StaffCan('products.edit')
+  @StaffCan(...UPLOADERS)
   @ApiOperation({
     summary: 'Step 2: send its bytes (as they are, or as base64 in JSON)',
   })
@@ -80,7 +83,7 @@ export class PhotosController {
 
   @Post('admin/media/:id/confirm')
   @HttpCode(200)
-  @StaffCan('products.edit')
+  @StaffCan(...UPLOADERS)
   @ApiOperation({ summary: 'Step 3: keep it' })
   confirm(@Param('id') id: string) {
     return this.photos.confirm(id);

@@ -50,13 +50,18 @@ export class SessionsService {
   }
 
   /** Staff cookies end with the browser, so `remember` is always false. */
-  startStaff(staffId: string) {
-    return this.start('staff', { staffId, remember: false });
+  startStaff(staffId: string, device: string) {
+    return this.start('staff', { staffId, device, remember: false });
   }
 
   private async start(
     kind: SessionKind,
-    owner: { userId?: string; staffId?: string; remember: boolean },
+    owner: {
+      userId?: string;
+      staffId?: string;
+      device?: string;
+      remember: boolean;
+    },
   ): Promise<SessionTokens> {
     const now = Date.now();
     // Sign-ins that ended by themselves are of no use to anyone.
@@ -107,6 +112,11 @@ export class SessionsService {
       });
       await tx.authToken.create({
         data: { ...tokenRow(pair, times), sessionId: session.id },
+      });
+      // About every 15 minutes: exact enough to tell which sign-ins are in use.
+      await tx.authSession.update({
+        where: { id: session.id },
+        data: { lastSeenAt: new Date(now) },
       });
       return toTokens(pair, times, session.remember);
     });

@@ -1,4 +1,18 @@
-import type { StaffRole } from '../../generated/prisma/enums.js';
+/** The roles every shop has, in the console's order. Owners add their own (RolesService). */
+export const BUILT_IN_ROLES = {
+  owner: 'Owner',
+  admin: 'Admin',
+  catalogManager: 'Catalog manager',
+  orderManager: 'Order manager',
+  support: 'Support',
+  contentEditor: 'Content editor',
+  viewer: 'Viewer',
+} as const;
+export type BuiltInRole = keyof typeof BUILT_IN_ROLES;
+export const BUILT_IN_ROLE_IDS = Object.keys(BUILT_IN_ROLES) as BuiltInRole[];
+
+export const isBuiltIn = (role: string): role is BuiltInRole =>
+  Object.hasOwn(BUILT_IN_ROLES, role);
 
 /**
  * What each staff role may do. A permission is "<area>.<action>"; the storefront's console hides
@@ -22,6 +36,12 @@ const AREAS = [
   'reports',
   'seo',
   'analytics',
+  'billing',
+  'couriers',
+  'purchases',
+  'expenses',
+  'bin',
+  'tasks',
 ] as const;
 
 const ACTIONS = {
@@ -44,33 +64,47 @@ const EXTRAS = {
   'orders.settle': ['admin'],
   /** Call off an order that is already confirmed. */
   'orders.cancel': ['admin'],
-} as const satisfies Record<string, StaffRole[]>;
+  /** Take more than 10% off an order. */
+  'orders.discount': ['admin'],
+  /** See and set what a product costs the shop. */
+  'products.cost': ['admin'],
+  /** Refuse orders from a phone number. */
+  'customers.block': ['admin'],
+  /** Write down what couriers paid out, and take payments back. */
+  'billing.settle': ['admin'],
+} as const satisfies Record<string, BuiltInRole[]>;
 type Extra = keyof typeof EXTRAS;
 
 export type Permission = `${Area}.${Action}` | Extra;
 
 /** Letters of ACTIONS per area; an area that isn't listed is closed to the role. */
 const MATRIX: Record<
-  Exclude<StaffRole, 'owner'>,
+  Exclude<BuiltInRole, 'owner'>,
   Partial<Record<Area, string>>
 > = {
   admin: {
     overview: 'V',
-    products: 'VCEDX',
+    products: 'VCEDXA',
     categories: 'VCED',
     inventory: 'VEX',
-    orders: 'VEXA',
+    orders: 'VCEXA',
     returns: 'VEA',
-    customers: 'VE',
+    customers: 'VCE',
     promotions: 'VCEDA',
     content: 'VCED',
     media: 'VCED',
     newsletter: 'V',
-    settings: 'VE',
+    settings: 'VCED',
     audit: 'V',
     reports: 'VX',
     seo: 'VCEDX',
     analytics: 'VX',
+    billing: 'VCX',
+    couriers: 'VCED',
+    purchases: 'VCED',
+    expenses: 'VCED',
+    bin: 'V',
+    tasks: 'VCED',
   },
   catalogManager: {
     overview: 'V',
@@ -84,24 +118,30 @@ const MATRIX: Record<
     reports: 'V',
     seo: 'VE',
     analytics: 'V',
+    bin: 'V',
+    tasks: 'VCED',
   },
   orderManager: {
     overview: 'V',
     products: 'V',
     inventory: 'VE',
-    orders: 'VEA',
-    returns: 'VEA',
+    orders: 'VCEA',
+    returns: 'VE',
     customers: 'V',
     reports: 'VX',
     analytics: 'V',
+    billing: 'VC',
+    couriers: 'V',
+    tasks: 'VCED',
   },
   support: {
     overview: 'V',
     products: 'V',
     inventory: 'V',
-    orders: 'V',
+    orders: 'VC',
     returns: 'VE',
-    customers: 'VE',
+    customers: 'VCE',
+    tasks: 'VCED',
   },
   contentEditor: {
     overview: 'V',
@@ -112,6 +152,8 @@ const MATRIX: Record<
     newsletter: 'V',
     seo: 'VCED',
     analytics: 'V',
+    bin: 'V',
+    tasks: 'VCED',
   },
   viewer: {
     overview: 'V',
@@ -130,7 +172,7 @@ const MATRIX: Record<
 };
 
 /** The owner may do everything. */
-export function permissionsOf(role: StaffRole): Permission[] {
+export function permissionsOf(role: BuiltInRole): Permission[] {
   const codes = AREAS.flatMap((area) => {
     const letters = role === 'owner' ? 'VCEDXA' : (MATRIX[role][area] ?? '');
     return Object.entries(ACTIONS)
@@ -143,3 +185,21 @@ export function permissionsOf(role: StaffRole): Permission[] {
   );
   return [...codes, ...extras];
 }
+
+const areaOf = (code: string) => code.split('.')[0] ?? code;
+
+const KNOWN = new Set<string>(permissionsOf('owner'));
+
+/** What only the owner may do: no role they make can have it. */
+const isOwnersOnly = (code: string) =>
+  areaOf(code) === 'staff' || code === 'customers.delete';
+
+/** Codes an own role can have. Those an update took away are left out. */
+export const allowedInOwnRole = (codes: string[]) =>
+  codes.filter(
+    (code): code is Permission => KNOWN.has(code) && !isOwnersOnly(code),
+  );
+
+/** Whoever may do something in an area must be able to open it. */
+export const canOpenItsAreas = (codes: string[]) =>
+  codes.every((code) => codes.includes(`${areaOf(code)}.view`));

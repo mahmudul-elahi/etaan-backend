@@ -1,14 +1,47 @@
 // Storefront content and newsletter (src/modules/content).
 
-/// A text page: about, shipping, returns-policy, privacy, terms, contact, faq.
+/// A text page: about, shipping, returns-policy, privacy, terms, contact, faq (their id is their
+/// slug), and the pages staff add. One address may have one page outside the bin.
 model ContentPage {
-  slug        String   @id
+  id          String    @id
+  slug        String
   title       String
   description String
   /// heading, paragraph and list blocks, never HTML; each with an anchorId.
   blocks      Json
   faq         Json?
-  updatedAt   DateTime @default(now())
+  /// Not in the shop. The fixed pages never are.
+  hidden      Boolean   @default(false)
+  version     Int       @default(1)
+  updatedAt   DateTime  @default(now())
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt   DateTime?
+  deletedBy   String?
+
+  @@index([slug])
+}
+
+/// A part of the shop's menu: men, women, juniors or footer (content/menu.ts). No row or no value:
+/// it follows the category tree.
+model MenuPart {
+  id          String  @id
+  value       Json?
+  /// What it was before the last save.
+  previous    Json?
+  hasPrevious Boolean @default(false)
+  version     Int     @default(1)
+}
+
+/// A text staff send themselves, by WhatsApp or SMS (src/modules/messages).
+model MessageTemplate {
+  id        String    @id
+  name      String
+  text      String
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt DateTime?
+  deletedBy String?
 }
 
 /// The search title and description staff gave a page (home, a text page, the size guide). No row:
@@ -21,12 +54,13 @@ model PageSeo {
   updatedAt   DateTime @default(now())
 }
 
-/// A piece of storefront content or a shop rule: home, landing, menu, announcement, delivery or
-/// checkout. Its shape is in content/content.schemas.ts; `npm run db:seed` adds the first version of
+/// A piece of storefront content or a shop rule: home, landing, menu, announcement, delivery,
+/// checkout, store or invoice. Its shape is in content/content.schemas.ts; `npm run db:seed` adds the first version of
 /// each.
 model SiteSetting {
   key       String   @id
   value     Json
+  version   Int      @default(1)
   updatedAt DateTime @updatedAt
 }
 

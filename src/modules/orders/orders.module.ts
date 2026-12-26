@@ -10,6 +10,7 @@ import {
   ORDER_MESSAGES_QUEUE,
   OrderMessagesService,
 } from './order-messages.service.js';
+import { OrderDeskService } from './order-desk.service.js';
 import { OrderStatsService } from './order-stats.service.js';
 import { OrdersController } from './orders.controller.js';
 import { OrdersService } from './orders.service.js';
@@ -30,6 +31,7 @@ import { OrdersService } from './orders.service.js';
   providers: [
     OrdersService,
     AdminOrdersService,
+    OrderDeskService,
     OrderMessagesService,
     OrderStatsService,
   ],

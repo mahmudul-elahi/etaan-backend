@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { pageOfAll } from '../../core/store-api/list-query.js';
 import { notFound } from '../../core/store-api/store-error.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
 import { stockToRefill } from '../catalog/product-facts.js';
+import { choices } from '../catalog/shop-options.js';
 import {
   categoryLabel,
   compareBy,
@@ -12,33 +14,29 @@ import {
 } from './admin-product-views.js';
 import { isAgeGroup, sizeSetFor } from './product-choices.js';
 import {
-  ADMIN_PAGE_SIZE,
   MAX_EXPORT_ROWS,
   type AdminProductList,
   type ProductExport,
 } from './product.schemas.js';
 
-const toOptions = (options: { code: string; name: string }[]) =>
-  options.map(({ code, name }) => ({ value: code, label: name }));
+const toOptions = (
+  options: { code: string; name: string; hidden: boolean }[],
+) => choices(options).map(({ code, name }) => ({ value: code, label: name }));
 
 /** What staff see of the products: every status. Changes are in ProductEditorService. */
 @Injectable()
 export class AdminProductsService {
   constructor(private readonly store: CatalogStore) {}
 
-  async list({ page, sort, ...filters }: AdminProductList) {
+  async list({ page, pageSize, sort, ...filters }: AdminProductList) {
     const catalog = await this.store.read();
     const found = catalog.all
       .filter((product) => matchesFilters(product, filters))
       .sort(compareBy(sort));
-    const start = (page - 1) * ADMIN_PAGE_SIZE;
+    const { items, ...rest } = pageOfAll(found, { page, pageSize });
     return {
-      items: found
-        .slice(start, start + ADMIN_PAGE_SIZE)
-        .map((product) => toAdminRow(catalog, product)),
-      page,
-      pageSize: ADMIN_PAGE_SIZE,
-      total: found.length,
+      items: items.map((product) => toAdminRow(catalog, product)),
+      ...rest,
       // Over the whole catalogue, whatever the filters: each equals the total of the
       // list it links to (no filter, status=active, stock=low, stock=out).
       summary: {
@@ -97,7 +95,7 @@ export class AdminProductsService {
           ...option,
           sizeSet: category.ageSizeSet,
         })),
-      colours: options.colours.map(({ code, name, swatch }) => ({
+      colours: choices(options.colours).map(({ code, name, swatch }) => ({
         value: code,
         label: name,
         swatch,

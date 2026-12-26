@@ -1,5 +1,5 @@
 import { env } from '../../core/config/env.validation.js';
-import { toFileId } from '../media/media-id.js';
+import { toFileId, toMediaId } from '../media/media-id.js';
 import { FILES_PREFIX } from '../media/media-storage.js';
 import type { ProductPhoto } from '../../generated/prisma/client.js';
 import type {
@@ -29,9 +29,9 @@ export const categoriesOf = (
   ...(product.ageGroupPath ? [product.ageGroupPath] : []),
 ];
 
-/** One colour and size of a product. */
+/** One colour and size of a product. "One size" and "28.5" are written so that they fit an address. */
 export const skuId = (productId: string, colour: string, size: string) =>
-  `${productId}-${colour}-${size}`;
+  `${productId}-${colour}-${size.replace(/[^A-Za-z0-9_-]/g, '_')}`;
 
 /** Every colour in every size, in shop order, with what is left of it. */
 export function stockLines(
@@ -81,7 +81,8 @@ export function priceAt(
   for (const sale of sales) {
     if (now < sale.startsAt || now >= sale.endsAt) continue;
     const item = sale.items.find((entry) => entry.productId === product.id);
-    if (item)
+    // Its usual price may have come down since: a sale never makes it dearer.
+    if (item && item.price < product.price)
       return {
         ...product,
         currentPrice: item.price,
@@ -111,6 +112,17 @@ export function photoUrl(photo: { mediaId: string; src: string | null }) {
   return fileId && host.startsWith('https://')
     ? `${host}/${photoKey(fileId)}`
     : `${PROXY_PATH}/${photo.mediaId}`;
+}
+
+/** The other way round: the upload behind an address of ours; null when it isn't one. */
+export function mediaIdOf(src: string): string | null {
+  const id = /^\/media\/(med_[0-9a-f]{32})$/.exec(src)?.[1];
+  if (id) return id;
+  const { MEDIA_PUBLIC_URL: host } = env();
+  const fileId = host && /([0-9a-f-]{36})\.webp$/.exec(src)?.[1];
+  return fileId && src === `${host}/${photoKey(fileId)}`
+    ? toMediaId(fileId)
+    : null;
 }
 
 /** Where a product photo is on the storage disk. */

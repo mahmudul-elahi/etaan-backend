@@ -1,0 +1,52 @@
+// Customers as staff know them, by phone number (src/modules/customers). Apart from User, the
+// accounts of the storefront: at launch nobody has one.
+
+model Customer {
+  /// Random: it stands in addresses and logs, where a phone number must not.
+  id            String   @id
+  name          String
+  /// Staff gave the name: orders don't change it.
+  nameFixed     Boolean  @default(false)
+  phone         String
+  email         String?
+  tags          String[] @default([])
+  blocked       Boolean  @default(false)
+  blockedReason String?
+  version       Int      @default(1)
+  createdAt     DateTime @default(now())
+
+  phones CustomerPhone[]
+  notes  CustomerNote[]
+  orders Order[]
+
+  @@index([phone])
+}
+
+/// A number belongs to one customer; a joined one has several.
+model CustomerPhone {
+  phone      String @id
+  customerId String
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+}
+
+model CustomerNote {
+  id         String   @id
+  customerId String
+  at         DateTime @default(now())
+  authorId   String
+  author     String
+  text       String
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+}
+
+/// A blocked number whose customer was erased: only its HMAC, so the block still works.
+model BlockedPhone {
+  hash String   @id
+  at   DateTime @default(now())
+}

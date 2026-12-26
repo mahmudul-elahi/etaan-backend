@@ -32,6 +32,12 @@ export class ContentController {
     return this.content.home();
   }
 
+  @Get('content/pages')
+  @ApiOperation({ summary: 'The pages staff added, beside the fixed ones' })
+  pages() {
+    return this.content.ownPages();
+  }
+
   @Get('content/pages/:slug')
   @ApiOperation({ summary: 'A text page (about, privacy, faq…)' })
   page(@Param('slug') slug: string) {

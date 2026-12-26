@@ -136,6 +136,8 @@ const PAGES = [
   },
 ].map((page) => ({
   ...page,
+  // The fixed pages: their id is their address, whatever staff do with others.
+  id: page.slug,
   description: SAMPLE,
   blocks: [
     { type: 'paragraph', anchorId: 'intro', text: SAMPLE },

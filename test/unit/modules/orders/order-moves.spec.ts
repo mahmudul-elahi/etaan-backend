@@ -2,9 +2,10 @@ import { DeliveryStatus } from '@src/generated/prisma/enums.js';
 import {
   bringsStockBack,
   canMove,
-  moneyAfter,
   permissionFor,
 } from '@src/modules/orders/order-moves.js';
+
+import { moneyOf } from '@src/modules/orders/order-money.js';
 
 const all = Object.values(DeliveryStatus);
 
@@ -41,10 +42,15 @@ describe('order moves', () => {
     expect(permissionFor('packed', 'shipped')).toBe('orders.edit');
   });
 
-  it('say what happens to the money', () => {
-    expect(moneyAfter('delivered')).toBe('collected');
-    expect(moneyAfter('returned')).toBe('nothing_due');
-    expect(moneyAfter('cancelled')).toBe('nothing_due');
-    expect(moneyAfter('shipped')).toBeUndefined();
+  it('say where the money is', () => {
+    const unpaid = { total: 1_000, paid: 0 };
+    const paid = { total: 1_000, paid: 1_000 };
+    expect(moneyOf('shipped', unpaid)).toBe('due');
+    expect(moneyOf('shipped', { total: 1_000, paid: 400 })).toBe('due');
+    expect(moneyOf('shipped', paid)).toBe('prepaid');
+    expect(moneyOf('delivered', unpaid)).toBe('collected');
+    expect(moneyOf('delivered', paid)).toBe('settled');
+    expect(moneyOf('returned', unpaid)).toBe('nothing_due');
+    expect(moneyOf('cancelled', paid)).toBe('nothing_due');
   });
 });

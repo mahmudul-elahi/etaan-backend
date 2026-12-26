@@ -2,19 +2,24 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDisk, type StorageDisk } from '@nestjs/storage';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { DAY } from '../../core/time/dhaka-day.js';
-import { toMediaId } from '../media/media-id.js';
-import { MediaFilesService } from '../media/media-files.service.js';
+import { ProductEditorService } from '../catalog-admin/product-editor.service.js';
+import {
+  UNFINISHED_KEPT,
+  UnfinishedService,
+} from '../checkout/unfinished.service.js';
+import { ExpensesService } from '../expenses/expenses.service.js';
+import { ItemsService } from '../items/items.service.js';
 import { MEDIA_DISK, PENDING_PREFIX } from '../media/media-storage.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { OrderMessagesService } from '../orders/order-messages.service.js';
+import { TasksService } from '../tasks/tasks.service.js';
 
 const MINUTE = 60_000;
 
 const OPEN_CHECKOUTS_KEPT = DAY;
 /** The order page is what people come back to; a retry of "place order" comes within minutes. */
 const PLACED_CHECKOUTS_KEPT = 7 * DAY;
-const UNUSED_PHOTOS_KEPT = 7 * DAY;
-/** The most photos one run deletes. */
-const PHOTO_BATCH = 200;
+const UNCONFIRMED_KEPT = 7 * DAY;
 
 const ago = (ms: number) => new Date(Date.now() - ms);
 
@@ -26,7 +31,12 @@ export class UpkeepService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly messages: OrderMessagesService,
-    private readonly files: MediaFilesService,
+    private readonly products: ProductEditorService,
+    private readonly unfinished: UnfinishedService,
+    private readonly tasks: TasksService,
+    private readonly expenses: ExpensesService,
+    private readonly items: ItemsService,
+    private readonly notifications: NotificationsService,
     @InjectDisk(MEDIA_DISK) private readonly disk: StorageDisk,
   ) {}
 
@@ -57,13 +67,46 @@ export class UpkeepService {
     await this.messages.enqueue(waiting.map(({ id }) => id));
   }
 
-  /** Bags nobody touched for 30 days, and checkouts nobody goes on with. */
+  /** What becomes due at some moment. One that fails doesn't stop the others. */
+  async doWhatIsDue(): Promise<void> {
+    const results = await Promise.allSettled([
+      this.products.publishDue(),
+      this.unfinished.tellStaff(),
+      this.tasks.remind(),
+      this.expenses.addDue(),
+    ]);
+    const failed = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason as Error] : [],
+    );
+    if (failed.length > 0)
+      throw new Error(failed.map(({ message }) => message).join('; '));
+  }
+
+  /** The bin and the bell keep things for 30 days. */
+  async emptyBin(): Promise<void> {
+    await this.items.purge();
+    await this.notifications.removeOld();
+  }
+
+  /**
+   * Bags nobody touched for 30 days, and checkouts nobody goes on with. Those with a phone number
+   * stay a week, so staff can call; then the person's details are gone.
+   */
   async removeOldBags(): Promise<void> {
     await this.prisma.cart.deleteMany({ where: { expiresAt: { lt: ago(0) } } });
     await this.prisma.checkout.deleteMany({
       where: {
         OR: [
-          { status: 'open', updatedAt: { lt: ago(OPEN_CHECKOUTS_KEPT) } },
+          {
+            status: 'open',
+            phone: null,
+            updatedAt: { lt: ago(OPEN_CHECKOUTS_KEPT) },
+          },
+          {
+            status: 'open',
+            phone: { not: null },
+            holdStartedAt: { lt: ago(UNFINISHED_KEPT) },
+          },
           { status: 'placed', updatedAt: { lt: ago(PLACED_CHECKOUTS_KEPT) } },
         ],
       },
@@ -71,51 +114,14 @@ export class UpkeepService {
   }
 
   /**
-   * Photos the product editor uploaded that no product and no order uses. Only those: files of the
-   * media library stay until someone deletes them.
+   * Photos a browser put in the bucket that nobody confirmed. A confirmed photo is in the photo
+   * library, and stays until staff delete it.
    */
-  async removeUnusedPhotos(): Promise<void> {
-    const unused = await this.prisma.mediaFile.findMany({
-      where: {
-        name: { startsWith: 'med_' },
-        folderId: null,
-        uploadedById: null,
-        createdAt: { lt: ago(UNUSED_PHOTOS_KEPT) },
-        usages: { none: {} },
-      },
-      orderBy: { createdAt: 'asc' },
-      take: PHOTO_BATCH,
-    });
-    // Named by hand, or on a product all the same.
-    const uploads = unused.filter(
-      ({ id, name }) => name === `${toMediaId(id)}.webp`,
-    );
-    const ids = uploads.map(({ id }) => toMediaId(id));
-    const used = new Set(
-      [
-        await this.prisma.productPhoto.findMany({
-          where: { mediaId: { in: ids } },
-          select: { mediaId: true },
-        }),
-        await this.prisma.orderLine.findMany({
-          where: { mediaId: { in: ids } },
-          select: { mediaId: true },
-        }),
-      ].flatMap((rows) => rows.map(({ mediaId }) => mediaId)),
-    );
-    const files = uploads.filter(({ id }) => !used.has(toMediaId(id)));
-    await this.files.remove(files, false);
-    if (files.length > 0)
-      this.logger.log(`Removed ${files.length} unused product photos`);
-    await this.removeUnconfirmedUploads();
-  }
-
-  /** Photos a browser put in the bucket that nobody confirmed. */
-  private async removeUnconfirmedUploads(): Promise<void> {
+  async removeUnconfirmedUploads(): Promise<void> {
     const { entries } = await this.disk.list({ prefix: PENDING_PREFIX });
     await this.disk.delete(
       entries
-        .filter(({ lastModified }) => lastModified < ago(DAY))
+        .filter(({ lastModified }) => lastModified < ago(UNCONFIRMED_KEPT))
         .map(({ key }) => key),
     );
   }

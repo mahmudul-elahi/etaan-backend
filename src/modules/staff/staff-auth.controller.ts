@@ -1,13 +1,4 @@
-import {
-  Body,
-  Get,
-  HttpCode,
-  Patch,
-  Post,
-  Query,
-  Req,
-  Res,
-} from '@nestjs/common';
+import { Body, Get, HttpCode, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { PrismaService } from '../../core/database/prisma.service.js';
@@ -24,12 +15,12 @@ import {
   unauthenticated,
 } from '../../core/store-api/store-error.js';
 import { StoreInput } from '../../core/store-api/store-input.pipe.js';
-import type { Staff } from '../../generated/prisma/client.js';
-import type { StaffTheme } from '../../generated/prisma/enums.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { AuditService } from './audit.service.js';
-import { permissionsOf } from './permissions.js';
+import { deviceName } from './device-name.js';
+import { RolesService } from './roles.service.js';
 import { challengeExpired, StaffLoginService } from './staff-login.service.js';
+import { staffEntity as asEntity, toProfile } from './staff-profile.js';
 import {
   CurrentStaff,
   requestOrigin,
@@ -39,28 +30,11 @@ import {
 import {
   staffLoginSchema,
   staffLogoutSchema,
-  staffPreferencesSchema,
   staffRefreshSchema,
   staffVerifySchema,
   type StaffLogin,
   type StaffVerify,
 } from './staff.schemas.js';
-
-/** The staff member as the console may see them: no hash, no secret. */
-const toProfile = (staff: Staff) => ({
-  id: staff.id,
-  name: staff.name,
-  email: staff.email,
-  role: staff.role,
-  permissions: permissionsOf(staff.role),
-  theme: staff.theme,
-});
-
-const asEntity = (staff: Staff) => ({
-  type: 'staff',
-  id: staff.id,
-  label: staff.name,
-});
 
 @StoreController('admin', 'Staff sign-in')
 export class StaffAuthController {
@@ -69,6 +43,7 @@ export class StaffAuthController {
     private readonly login: StaffLoginService,
     private readonly sessions: SessionsService,
     private readonly audit: AuditService,
+    private readonly roles: RolesService,
   ) {}
 
   @Post('auth/login')
@@ -86,7 +61,10 @@ export class StaffAuthController {
     );
     if (!browser) return challenge;
     browser.startChallenge(challenge.challengeId);
-    return { next: '2fa' };
+    return {
+      next: '2fa',
+      ...(challenge.enroll && { enroll: challenge.enroll }),
+    };
   }
 
   @Post('auth/verify-2fa')
@@ -98,13 +76,22 @@ export class StaffAuthController {
     @FromBrowser() browser: Browser | null,
   ) {
     const staff = await this.checkCode(body, browser);
-    const tokens = await this.sessions.startStaff(staff.id);
+    const origin = requestOrigin(request);
+    const access = await this.roles.accessOf(staff.role);
+    const tokens = await this.sessions.startStaff(
+      staff.id,
+      deviceName(origin.userAgent ?? request.header('user-agent') ?? null),
+    );
+    await this.prisma.staff.update({
+      where: { id: staff.id },
+      data: { lastSignInAt: new Date(), enrollUntil: null },
+    });
     await this.audit.write(
       this.prisma,
-      { staff, ...requestOrigin(request) },
+      { staff, roleName: access.roleName, ...origin },
       { action: 'signedIn', entity: asEntity(staff) },
     );
-    const answer = { staff: toProfile(staff) };
+    const answer = { staff: toProfile(staff, access) };
     if (!browser) return { ...answer, tokens };
     browser.signIn(tokens);
     return answer;
@@ -165,36 +152,26 @@ export class StaffAuthController {
     const staff = await this.prisma.staff.findUnique({
       where: { id: session.staffId },
     });
-    if (staff)
-      await this.audit.write(
-        this.prisma,
-        { staff, ...requestOrigin(request) },
-        { action: 'signedOut', entity: asEntity(staff) },
-      );
+    if (!staff) return;
+    const { roleName } = await this.roles.accessOf(staff.role);
+    await this.audit.write(
+      this.prisma,
+      { staff, roleName, ...requestOrigin(request) },
+      { action: 'signedOut', entity: asEntity(staff) },
+    );
   }
 
   @Get('auth/me')
   @StaffCan()
   @ApiOperation({ summary: 'The signed-in staff member' })
-  me(@CurrentStaff() { staff, expiresAt }: SignedInStaff) {
+  me(
+    @CurrentStaff()
+    { staff, permissions, roleName = null, expiresAt }: SignedInStaff,
+  ) {
     return {
-      staff: toProfile(staff),
+      staff: toProfile(staff, { permissions, roleName }),
       session: { expiresAt: expiresAt.toISOString() },
     };
-  }
-
-  @Patch('me/preferences')
-  @StaffCan()
-  @ApiOperation({ summary: "Save the staff member's theme" })
-  async preferences(
-    @CurrentStaff() { staff }: SignedInStaff,
-    @Body(new StoreInput(staffPreferencesSchema)) body: { theme: StaffTheme },
-  ) {
-    const saved = await this.prisma.staff.update({
-      where: { id: staff.id },
-      data: { theme: body.theme },
-    });
-    return { staff: toProfile(saved) };
   }
 
   /** The challenge is in a browser's cookie, and goes with its last try. */

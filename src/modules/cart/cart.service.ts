@@ -1,6 +1,13 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service.js';
-import { conflict, notFound } from '../../core/store-api/store-error.js';
+import { RedisService } from '../../core/redis/redis.service.js';
+import {
+  conflict,
+  notFound,
+  rateLimited,
+  refused,
+} from '../../core/store-api/store-error.js';
 import { DAY } from '../../core/time/dhaka-day.js';
 import type { CartLine, Prisma } from '../../generated/prisma/client.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
@@ -12,14 +19,28 @@ import {
   skuKey,
   type SkuKey,
 } from '../catalog/sku.js';
+import { money } from '../catalog/product-facts.js';
+import { checkCode } from '../promotions/discount-rules.js';
 import type { ShopOwner, Shopper } from '../store-auth/shopper.guard.js';
 import type { AddItem } from './cart.schemas.js';
-import { bagLines, toCartView, type BagLine } from './cart-view.js';
+import {
+  bagLines,
+  pricedLines,
+  toCartView,
+  type BagLine,
+} from './cart-view.js';
 
 type Tx = Prisma.TransactionClient;
 
 const LIFETIME = 30 * DAY;
 const MAX_LINES = 30;
+
+/**
+ * Wrong codes in an hour before all codes are refused for one. A bag is one customer; behind one
+ * address there can be a whole mobile network.
+ */
+const WRONG_CODES = { bag: 10, address: 100 };
+const CODES_WINDOW = 3_600_000;
 
 const inOrder = { orderBy: { id: 'asc' } } as const;
 
@@ -32,6 +53,7 @@ export class CartService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly catalog: CatalogStore,
+    private readonly redis: RedisService,
   ) {}
 
   async view(owner: ShopOwner) {
@@ -86,6 +108,47 @@ export class CartService {
     });
   }
 
+  /** @param ip where it was typed: guesses are counted for the bag and for the address */
+  async setDiscount(owner: ShopOwner, code: string, ip: string | null) {
+    const counters = codeCounters(owner, ip);
+    for (const { key, max } of counters)
+      if (Number((await this.redis.get(key)) ?? 0) >= max)
+        throw rateLimited(
+          Math.max(1, Math.ceil((await this.redis.client.pttl(key)) / 1000)),
+        );
+    const catalog = await this.catalog.read();
+    const now = new Date();
+    const lines = await this.lines(this.prisma, catalog, owner, now);
+    const found = await checkCode(this.prisma, code, pricedLines(lines), {
+      phone: null,
+      now,
+    });
+    if (!found.ok && found.reason === 'min_spend')
+      throw refused('CODE_MIN_SPEND', 'The bag is worth too little for it.', {
+        minSpend: money(found.minSpend),
+      });
+    if (!found.ok) {
+      for (const { key, max } of counters)
+        if ((await this.redis.increment(key, CODES_WINDOW)) === max)
+          await this.redis.client.pexpire(key, CODES_WINDOW);
+      throw refused('CODE_INVALID', 'This code does not work.');
+    }
+    return this.change(catalog, owner, async (tx, id) => {
+      await tx.cart.update({
+        where: { id },
+        data: { discountCode: found.discount.code },
+      });
+    });
+  }
+
+  async removeDiscount(owner: ShopOwner) {
+    await this.prisma.cart.updateMany({
+      where: owner,
+      data: { discountCode: null },
+    });
+    return this.view(owner);
+  }
+
   /**
    * After a sign-in: what the guest put in the bag joins the customer's own. The guest's bag is
    * empty afterwards, so asking twice changes nothing.
@@ -96,9 +159,17 @@ export class CartService {
     if (!sessionHash) return this.show(this.prisma, catalog, owner);
     return this.change(catalog, owner, async (tx, cartId) => {
       // Always the customer's bag first and then the guest's, so two merges can't block each other.
-      const [guest] = await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM "Cart" WHERE "sessionHash" = ${sessionHash} FOR UPDATE`;
+      const [guest] = await tx.$queryRaw<
+        { id: string; discountCode: string | null }[]
+      >`
+        SELECT "id", "discountCode" FROM "Cart"
+        WHERE "sessionHash" = ${sessionHash} FOR UPDATE`;
       if (!guest) return;
+      if (guest.discountCode)
+        await tx.cart.update({
+          where: { id: cartId },
+          data: { discountCode: guest.discountCode },
+        });
       const own = await tx.cartLine.findMany({ where: { cartId } });
       const added = await tx.cartLine.findMany({
         where: { cartId: guest.id },
@@ -135,7 +206,13 @@ export class CartService {
     return bagLines(catalog, lines, now);
   }
 
-  /** What was just ordered leaves the bag; anything added since stays. */
+  /** The code in the bag, for checkout, which checks whether it works. */
+  async code(tx: Tx, owner: ShopOwner): Promise<string | null> {
+    const cart = await tx.cart.findUnique({ where: owner });
+    return cart?.discountCode ?? null;
+  }
+
+  /** What was just ordered leaves the bag, and so does its code; anything added since stays. */
   async removeOrdered(
     tx: Tx,
     owner: ShopOwner,
@@ -144,6 +221,7 @@ export class CartService {
     await tx.cartLine.deleteMany({
       where: { cart: owner, OR: ordered.map(skuKey) },
     });
+    await tx.cart.updateMany({ where: owner, data: { discountCode: null } });
   }
 
   /** Changes one bag at a time: the first statement locks its row, and makes it if it isn't there. */
@@ -171,13 +249,35 @@ export class CartService {
       where: owner,
       include: { lines: inOrder },
     });
+    const now = new Date();
+    const lines = bagLines(catalog, cart?.lines ?? [], now);
+    // Kept when it doesn't work at the moment: with one more item it may again.
+    const found = cart?.discountCode
+      ? await checkCode(db, cart.discountCode, pricedLines(lines), {
+          phone: null,
+          now,
+        })
+      : null;
     return toCartView(
       catalog,
       // The storefront's own empty bag has no id either.
       cart?.id ?? '',
-      bagLines(catalog, cart?.lines ?? [], new Date()),
+      lines,
+      found?.ok ? { code: found.discount.code, amount: found.amount } : null,
     );
   }
+}
+
+/** Hashed: no address among the keys. */
+function codeCounters(owner: ShopOwner, ip: string | null) {
+  const counter = (kind: keyof typeof WRONG_CODES, who: string) => ({
+    key: `store:codes:${kind}:${createHash('sha256').update(who).digest('base64url')}`,
+    max: WRONG_CODES[kind],
+  });
+  return [
+    counter('bag', 'userId' in owner ? owner.userId : owner.sessionHash),
+    ...(ip ? [counter('address', ip)] : []),
+  ];
 }
 
 /** The SKU when the shop sells it, sold out or not. */

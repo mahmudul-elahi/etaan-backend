@@ -1,6 +1,12 @@
 import type { Category } from '../../generated/prisma/client.js';
 import type { Catalog, PricedProduct } from './catalog.types.js';
-import { audienceOf, categoriesOf, coverOf, priceAt } from './product-facts.js';
+import {
+  audienceOf,
+  categoriesOf,
+  coverOf,
+  priceAt,
+  toImage,
+} from './product-facts.js';
 
 type Tree = Pick<Catalog, 'categories' | 'categoryByPath'>;
 
@@ -23,6 +29,31 @@ export function toSummary(category: Category) {
       formerPaths: category.formerPaths,
     }),
   };
+}
+
+/** The picture staff gave it, for shared links. */
+export const categoryImage = ({
+  imageMediaId: mediaId,
+  imageAlt,
+  imageWidth: width,
+  imageHeight: height,
+}: Category) =>
+  mediaId && width && height
+    ? toImage({ mediaId, src: null, alt: imageAlt ?? '', width, height })
+    : null;
+
+/** Those staff put in front first, in their order; the rest as it was. */
+export function inShopOrder<P extends { id: string }>(
+  { frontProducts }: Pick<Category, 'frontProducts'>,
+  products: P[],
+): P[] {
+  if (frontProducts.length === 0) return products;
+  const byId = new Map(products.map((product) => [product.id, product]));
+  const front = frontProducts.flatMap((id) => byId.get(id) ?? []);
+  return [
+    ...front,
+    ...products.filter(({ id }) => !frontProducts.includes(id)),
+  ];
 }
 
 /** Men → Topwear → Shirts, as links. */

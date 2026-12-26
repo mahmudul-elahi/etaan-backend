@@ -40,9 +40,8 @@ export const findSku = (
 ): CatalogSku | undefined =>
   catalog.skus.get(skuId(key.productId, key.colour, key.size));
 
-/** How many of one SKU a customer can have in a bag, and of one in a flash sale. */
+/** How many of one SKU a customer can have in a bag. A flash sale has its own limit. */
 export const MAX_PER_LINE = 10;
-const MAX_PER_FLASH_SALE_LINE = 2;
 
 export interface Offer {
   /** Poisha, today. */
@@ -51,17 +50,32 @@ export interface Offer {
   maxQty: number;
   /** `sold_out` may come back; `unavailable` isn't in the shop any more. */
   status: 'ok' | 'sold_out' | 'unavailable';
+  /** At a price below the usual one: discount codes may leave it out. */
+  onSale: boolean;
   stockStatus: StockStatus;
 }
 
 export function offerOf(catalog: Catalog, sku: CatalogSku, now: Date): Offer {
   const { product, qty } = sku;
-  const { currentPrice: price, flashSaleId } = priceAt(catalog, product, now);
+  const {
+    currentPrice: price,
+    currentCompareAt,
+    flashSaleId,
+  } = priceAt(catalog, product, now);
+  const onSale = currentCompareAt !== null;
   if (product.status !== 'active')
-    return { price, maxQty: 0, status: 'unavailable', stockStatus: 'out' };
-  const limit = flashSaleId ? MAX_PER_FLASH_SALE_LINE : MAX_PER_LINE;
+    return {
+      price,
+      onSale,
+      maxQty: 0,
+      status: 'unavailable',
+      stockStatus: 'out',
+    };
+  const sale = catalog.sales.find(({ id }) => id === flashSaleId);
+  const limit = sale?.perCustomerLimit ?? MAX_PER_LINE;
   return {
     price,
+    onSale,
     maxQty: Math.min(limit, qty),
     status: qty > 0 ? 'ok' : 'sold_out',
     stockStatus: stockStatus(qty, product.lowStockThreshold),

@@ -2,11 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { notFound } from '../../core/store-api/store-error.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
-import type { Catalog } from '../catalog/catalog.types.js';
-import { categoryTile } from '../catalog/category-tree.js';
 import { money, type Audience } from '../catalog/product-facts.js';
-import type { Section } from './content.schemas.js';
-import { navigationOf } from './navigation.js';
+import { FIXED_SLUGS } from './fixed-pages.js';
+import { shopSections } from './home-sections.js';
+import { MenuService } from './menu.service.js';
 import { ShopSettingsService } from './shop-settings.service.js';
 
 /** The storefront's menu, home page, text pages, delivery fees and running flash sales. */
@@ -16,18 +15,15 @@ export class ContentService {
     private readonly prisma: PrismaService,
     private readonly catalog: CatalogStore,
     private readonly settings: ShopSettingsService,
+    private readonly menu: MenuService,
   ) {}
 
   async navigation() {
-    const [catalog, menu, announcement] = await Promise.all([
-      this.catalog.read(),
-      this.settings.find('menu'),
+    const [navigation, announcement] = await Promise.all([
+      this.menu.navigation(),
       this.settings.find('announcement'),
     ]);
-    return {
-      audiences: navigationOf(catalog, menu, new Date()),
-      announcement: announcement ?? { messages: [] },
-    };
+    return { ...navigation, announcement: announcement ?? { messages: [] } };
   }
 
   async home() {
@@ -35,7 +31,7 @@ export class ContentService {
       this.catalog.read(),
       this.settings.find('home'),
     ]);
-    return { sections: withTiles(catalog, sections ?? []) };
+    return { sections: shopSections(catalog, sections ?? [], new Date()) };
   }
 
   /** What /c/men, /c/women and /c/juniors show above their products. */
@@ -44,11 +40,28 @@ export class ContentService {
       this.catalog.read(),
       this.settings.find('landing'),
     ]);
-    return { sections: withTiles(catalog, landing?.[audience] ?? []) };
+    const sections = landing?.[audience] ?? [];
+    return { sections: shopSections(catalog, sections, new Date()) };
+  }
+
+  /** The pages staff added and show; the shop knows the fixed ones. */
+  async ownPages() {
+    const pages = await this.prisma.contentPage.findMany({
+      where: {
+        deletedAt: null,
+        hidden: false,
+        slug: { notIn: [...FIXED_SLUGS] },
+      },
+      select: { slug: true, title: true },
+      orderBy: [{ title: 'asc' }, { slug: 'asc' }],
+    });
+    return { items: pages };
   }
 
   async page(slug: string) {
-    const page = await this.prisma.contentPage.findUnique({ where: { slug } });
+    const page = await this.prisma.contentPage.findFirst({
+      where: { slug, deletedAt: null, hidden: false },
+    });
     if (!page) throw notFound('Page not found.');
     return {
       slug: page.slug,
@@ -88,15 +101,3 @@ export class ContentService {
       }));
   }
 }
-
-/** Tile grids name categories; the shop gets a title, a link and a picture for each. */
-const withTiles = (catalog: Catalog, sections: Section[]) =>
-  sections.map((section) => {
-    if (section.type !== 'tileGrid') return section;
-    const { categories, ...grid } = section;
-    const now = new Date();
-    return {
-      ...grid,
-      tiles: categories.flatMap((path) => categoryTile(catalog, path, now)),
-    };
-  });

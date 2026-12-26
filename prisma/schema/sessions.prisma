@@ -3,14 +3,17 @@
 
 /// One sign-in, of a customer or of a staff member. Deleting it ends every token at once.
 model AuthSession {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String?  @db.Uuid
-  staffId   String?
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @db.Uuid
+  staffId    String?
   /// "Keep me signed in": sent back with every token pair, so the cookies can match.
-  remember  Boolean
-  createdAt DateTime @default(now())
+  remember   Boolean
+  createdAt  DateTime @default(now())
+  /// "Chrome on Windows"; empty for customers.
+  device     String   @default("")
+  lastSeenAt DateTime @default(now())
   /// The sign-in never outlives this, however often it is refreshed.
-  endsAt    DateTime
+  endsAt     DateTime
 
   user   User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
   staff  Staff?      @relation(fields: [staffId], references: [id], onDelete: Cascade)

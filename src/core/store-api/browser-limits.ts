@@ -84,6 +84,7 @@ export const LIMITS = {
     limit('track-order', 5, 10 * MINUTE, field('orderNumber')),
   ],
   claimOrder: [limit('claim-order', 20, 10 * MINUTE, ip)],
+  acceptInvite: [limit('accept-invite', 20, HOUR, ip)],
   staffLogin: [
     limit('staff-login-all', 200, HOUR, () => 'all'),
     limit('staff-login-ip', 20, HOUR, ip),

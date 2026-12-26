@@ -6,6 +6,14 @@ const text = {
   description: z.string().trim().max(1000),
   seoTitle: z.string().trim().max(60),
   seoDescription: z.string().trim().max(160),
+  /** For shared links. Left out: as it is. */
+  image: z
+    .object({
+      mediaId: z.string().regex(/^med_[0-9a-f]{32}$/),
+      alt: z.string().trim().max(200),
+    })
+    .nullable()
+    .optional(),
 };
 // The console itself lives at /admin.
 const slug = slugSchema.refine((value) => value !== 'admin');

@@ -6,12 +6,12 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { z } from 'zod';
 import { validateEnv } from './core/config/env.validation.js';
 import { PrismaClient } from './generated/prisma/client.js';
-import { StaffRole } from './generated/prisma/enums.js';
 import {
   AuthenticationStorage,
   MfaService,
   PasswordHasher,
 } from '@nestjs/authentication';
+import { BUILT_IN_ROLE_IDS } from './modules/staff/permissions.js';
 import { staffMfaOptions } from './modules/staff/mfa-options.js';
 import { PrismaMfaStore } from './modules/staff/mfa.store.js';
 
@@ -21,13 +21,14 @@ const USAGE = `Staff of the admin console (needs the API's .env):
   staff disable --email <email>                           sign out everywhere and lock out
   staff enable --email <email>
   staff list
-Roles: ${Object.values(StaffRole).join(', ')}
+Roles: ${BUILT_IN_ROLE_IDS.join(', ')}
 The password, then a code from the new authenticator app, are asked for, or read line by line
 from standard input when that isn't a terminal.`;
 
 /**
  * Creates and manages staff: `npm run staff -- add …` in development, `node dist/staff-cli.js add …`
- * on the server. The console has no screens for this, and the first owner has to come from somewhere.
+ * on the server. Owners invite the others from the console, but the first one has to come from
+ * somewhere, and whoever can't sign in any more needs a way back.
  */
 async function run() {
   const { positionals, values } = parseArgs({
@@ -81,7 +82,7 @@ async function run() {
       command === 'add'
         ? {
             name: z.string().trim().min(1).max(120).parse(values.name),
-            role: z.enum(StaffRole).parse(values.role),
+            role: z.enum(BUILT_IN_ROLE_IDS).parse(values.role),
           }
         : null;
     const password = z
@@ -97,7 +98,13 @@ async function run() {
       : await prisma.staff.update({
           where: { email },
           // Whoever knew the old password may still be signed in.
-          data: { passwordHash, sessions: { deleteMany: {} } },
+          data: {
+            passwordHash,
+            inviteHash: null,
+            enrollUntil: null,
+            version: { increment: 1 },
+            sessions: { deleteMany: {} },
+          },
         });
 
     if (!env.STAFF_TWO_STEP)

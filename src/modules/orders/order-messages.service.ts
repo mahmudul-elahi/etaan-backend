@@ -10,6 +10,7 @@ import {
   newsEmail,
   newsSms,
   type OrderNews,
+  type OrderToTell,
 } from './order-message-texts.js';
 
 export const ORDER_MESSAGES_QUEUE = 'order-messages';
@@ -48,7 +49,11 @@ export class OrderMessagesService {
   }
 
   /** Tells the customer by SMS (when the shop has an account for it), and by email when they gave one. */
-  async writeNews(tx: Prisma.TransactionClient, news: OrderNews, order: Order) {
+  async writeNews(
+    tx: Prisma.TransactionClient,
+    news: OrderNews,
+    order: OrderToTell,
+  ) {
     const mail = newsEmail(news, order, this.storefront);
     await tx.orderMessage.createMany({
       data: [

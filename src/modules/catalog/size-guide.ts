@@ -11,3 +11,18 @@ export const sizeGuideRows = z.object({
       .transform(({ code, cm }) => ({ code, label: code, cm })),
   ),
 });
+
+/**
+ * The guide as the shop shows it: without the sizes staff haven't measured yet (a 0 stands for
+ * that). Null when nothing is left.
+ */
+export function measuredRows(guide: { measurements: unknown; sizes: unknown }) {
+  const { measurements, sizes } = sizeGuideRows.parse(guide);
+  const measured = sizes.filter(
+    ({ cm }) =>
+      cm.length === measurements.length && cm.every((value) => value > 0),
+  );
+  return measurements.length > 0 && measured.length > 0
+    ? { measurements, sizes: measured }
+    : null;
+}

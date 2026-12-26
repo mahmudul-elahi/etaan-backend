@@ -18,8 +18,10 @@ const MINUTE = 60_000;
 /** How often each task runs. The queue runs it once each time, however many workers there are. */
 const TASKS = {
   messages: MINUTE,
+  due: MINUTE,
   bags: 60 * MINUTE,
   photos: DAY,
+  bin: DAY,
 };
 type Task = keyof typeof TASKS;
 
@@ -58,10 +60,14 @@ export class UpkeepProcessor
     switch (job.name as Task) {
       case 'messages':
         return this.upkeep.sendForgottenMessages();
+      case 'due':
+        return this.upkeep.doWhatIsDue();
+      case 'bin':
+        return this.upkeep.emptyBin();
       case 'bags':
         return this.upkeep.removeOldBags();
       case 'photos':
-        return this.upkeep.removeUnusedPhotos();
+        return this.upkeep.removeUnconfirmedUploads();
     }
   }
 

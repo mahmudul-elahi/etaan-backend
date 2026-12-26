@@ -120,4 +120,14 @@ export const SETTINGS: Settings = {
     guestHoldMinutes: 5,
     maxHoldMinutes: 15,
   },
+  // The real ones are for staff to fill in: Settings in the console.
+  store: {
+    name: 'Etaan',
+    phone: '',
+    email: '',
+    address: '',
+    openingHours: '',
+    social: { facebook: '', instagram: '', youtube: '', tiktok: '' },
+  },
+  invoice: { bin: '', vatPercent: null },
 };

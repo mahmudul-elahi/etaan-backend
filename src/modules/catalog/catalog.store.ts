@@ -123,12 +123,14 @@ async function readCatalog(tx: Tx): Promise<Catalog> {
   const categories = await tx.category.findMany({
     orderBy: [{ position: 'asc' }, { path: 'asc' }],
   });
+  // What is in the bin is nowhere.
   const all = await tx.product.findMany({
+    where: { deletedAt: null },
     include: productRows,
     orderBy: { seq: 'asc' },
   });
   const sales = await tx.flashSale.findMany({
-    where: { endsAt: { gt: new Date() } },
+    where: { endsAt: { gt: new Date() }, deletedAt: null },
     include: { items: true },
     orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
   });
@@ -147,6 +149,10 @@ async function readCatalog(tx: Tx): Promise<Catalog> {
     ),
     bestSellerIds: firstPerAudience(active, (product) => product.salesRank),
     options: await readOptions(tx),
+    collections: await tx.collection.findMany({
+      where: { deletedAt: null },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+    }),
     sales,
   };
 }

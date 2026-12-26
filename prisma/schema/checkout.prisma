@@ -12,20 +12,33 @@ enum PaymentMethod {
 
 /// While `heldUntil` is ahead and the checkout is open, nobody else can buy its lines.
 model Checkout {
-  id            String         @id
-  status        CheckoutStatus @default(open)
+  id             String           @id
+  status         CheckoutStatus   @default(open)
   /// SHA-256 of x-cart-session: the device that started it.
-  sessionHash   String?
-  userId        String?        @db.Uuid
+  sessionHash    String?
+  userId         String?          @db.Uuid
   /// orders/address.ts; null until the address screen is done.
-  address       Json?
+  address        Json?
   /// The phone number a code confirmed in this checkout.
-  verifiedPhone String?
-  paymentMethod PaymentMethod?
-  holdStartedAt DateTime
-  heldUntil     DateTime
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  verifiedPhone  String?
+  paymentMethod  PaymentMethod?
+  /// The delivery fee and discount the customer was shown, poisha; set by every write.
+  fee            Int?
+  discountCode   String?
+  discountAmount Int              @default(0)
+  /// The address's phone, to call people who didn't finish.
+  phone          String?
+  /// What came of calling them.
+  result         UnfinishedResult @default(open)
+  resultBy       String?
+  /// Raised by staff only.
+  version        Int              @default(1)
+  /// Staff were told that it is unfinished.
+  notifiedAt     DateTime?
+  holdStartedAt  DateTime
+  heldUntil      DateTime
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
   user  User?          @relation(fields: [userId], references: [id], onDelete: Cascade)
   lines CheckoutLine[]
@@ -34,6 +47,14 @@ model Checkout {
   @@index([sessionHash])
   @@index([userId])
   @@index([status, updatedAt])
+  @@index([phone])
+}
+
+enum UnfinishedResult {
+  open
+  no_answer
+  not_interested
+  ordered
 }
 
 model CheckoutLine {

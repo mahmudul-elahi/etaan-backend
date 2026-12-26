@@ -81,3 +81,18 @@ export const DIVISIONS = Object.keys(DISTRICTS_BY_DIVISION) as Division[];
 
 export const isDistrictOf = (district: string, division: Division) =>
   (DISTRICTS_BY_DIVISION[division] as readonly string[]).includes(district);
+
+/** Codes whose name isn't just their words with capitals. */
+const NAMES: Record<string, string> = { 'coxs-bazar': "Cox's Bazar" };
+
+/** "chapai-nawabganj" → "Chapai Nawabganj", as the storefront writes it. */
+export const districtName = (code: string) =>
+  NAMES[code] ??
+  code
+    .split('-')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+
+export const ALL_DISTRICTS: string[] = Object.values(
+  DISTRICTS_BY_DIVISION,
+).flat();

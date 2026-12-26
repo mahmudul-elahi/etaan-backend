@@ -2,10 +2,8 @@ import type {
   Prisma,
   PrismaClient,
 } from '../../src/generated/prisma/client.js';
-import type {
-  Courier,
-  DeliveryStatus,
-} from '../../src/generated/prisma/enums.js';
+import type { DeliveryStatus } from '../../src/generated/prisma/enums.js';
+import { newId } from '../../src/core/store-api/new-id.js';
 import {
   addDays,
   DAY,
@@ -14,7 +12,7 @@ import {
 } from '../../src/core/time/dhaka-day.js';
 import { settingSchemas } from '../../src/modules/content/content.schemas.js';
 import { deliveryFee, deliveryTo } from '../../src/modules/orders/delivery.js';
-import { moneyAfter } from '../../src/modules/orders/order-moves.js';
+import { moneyOf } from '../../src/modules/orders/order-money.js';
 import {
   colourName,
   type DemoProduct,
@@ -25,7 +23,7 @@ import {
 /** "Last 30 days" and the 30 days before it. */
 const DAYS = 60;
 const SETTLED_AFTER_DAYS = 12;
-const COURIERS: Courier[] = ['pathao', 'steadfast', 'redx', 'paperfly'];
+const COURIERS = ['pathao', 'steadfast', 'redx', 'paperfly'];
 
 /** Made up, as in the storefront's mock. */
 const CUSTOMERS = [
@@ -128,8 +126,6 @@ function demoOrder(
     })),
   ];
   const { status } = events.at(-1)!;
-  const money = moneyAfter(status) ?? 'due';
-
   const lines = linesOf(id, products);
   const subtotal = lines.reduce(
     (sum, line) => sum + line.unitPrice * line.qty,
@@ -141,12 +137,19 @@ function demoOrder(
   const digits =
     (((Date.parse(day) / DAY) * 100 + index) * 7_654_321) % 100_000_000;
 
+  const total = subtotal + fee;
+  const paid = status === 'delivered' && age >= SETTLED_AFTER_DAYS ? total : 0;
+  const timeOf = (step: DeliveryStatus) =>
+    events.find((event) => event.status === step)?.at;
+
   const order = {
     id,
     number: `ET-${String(digits).padStart(8, '0')}`,
     status,
-    money:
-      money === 'collected' && age >= SETTLED_AFTER_DAYS ? 'settled' : money,
+    money: moneyOf(status, { total, paid }),
+    paid,
+    shippedAt: timeOf('shipped'),
+    deliveredAt: timeOf('delivered'),
     paymentMethod: 'cod',
     placedAt,
     name,
@@ -162,7 +165,7 @@ function demoOrder(
     etaMax: zone.etaDays.max,
     subtotal,
     deliveryFee: fee,
-    total: subtotal + fee,
+    total,
     ...(events.some((event) => event.status === 'shipped') && {
       courier: pick(COURIERS, hash(id)),
       trackingNumber: String(10_000_000 + (hash(`${id}|parcel`) % 90_000_000)),
@@ -189,6 +192,33 @@ export function demoOrders(
   })
     .flat()
     .filter(({ order }) => order.placedAt <= now);
+}
+
+/** A customer for each number that ordered, by the name of the newest order. */
+async function addCustomers(tx: Prisma.TransactionClient): Promise<void> {
+  const newest = await tx.order.findMany({
+    where: { customerId: null, id: { startsWith: 'demo-' } },
+    distinct: ['phone'],
+    orderBy: [{ phone: 'asc' }, { placedAt: 'desc' }],
+  });
+  for (const { phone, name, email } of newest) {
+    const known = await tx.customerPhone.findUnique({ where: { phone } });
+    const customerId = known?.customerId ?? newId('cus');
+    if (!known)
+      await tx.customer.create({
+        data: {
+          id: customerId,
+          name,
+          phone,
+          email,
+          phones: { create: { phone } },
+        },
+      });
+    await tx.order.updateMany({
+      where: { phone, customerId: null },
+      data: { customerId },
+    });
+  }
 }
 
 /**
@@ -224,6 +254,24 @@ export async function seedDemoOrders(prisma: PrismaClient): Promise<void> {
       await tx.order.createMany({ data: added.map(({ order }) => order) });
       await tx.orderLine.createMany({ data: added.flatMap((o) => o.lines) });
       await tx.orderEvent.createMany({ data: added.flatMap((o) => o.events) });
+      await tx.payment.createMany({
+        data: added.flatMap(({ order }) =>
+          order.paid > 0
+            ? [
+                {
+                  id: `pay_${order.id}`,
+                  at: order.deliveredAt,
+                  orderId: order.id,
+                  direction: 'in' as const,
+                  method: 'courier' as const,
+                  amount: order.paid,
+                  by: 'Demo',
+                },
+              ]
+            : [],
+        ),
+      });
+      await addCustomers(tx);
       return added.length;
     },
     { timeout: 60_000 },

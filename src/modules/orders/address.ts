@@ -1,15 +1,7 @@
 import { z } from 'zod';
+import { line } from '../../core/store-api/fields.js';
 import { DIVISIONS, isDistrictOf } from '../../core/geo/districts.js';
 import { bdPhone, personName } from '../store-auth/store-auth.schemas.js';
-
-/** One line of free text. */
-export const line = (min: number, max: number) =>
-  z
-    .string()
-    .trim()
-    .min(min)
-    .max(max)
-    .regex(/^[^\p{Cc}]*$/u);
 
 /** Where a parcel goes and who gets it. */
 export const addressSchema = z

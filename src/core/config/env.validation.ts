@@ -122,6 +122,11 @@ const envSchema = z
     ADMIN_IP_ALLOWLIST: list,
     /** Cash on delivery only for a phone confirmed by an SMS code. Needs an SMS account. */
     COD_PHONE_CODE: z.stringbool().default(false),
+    /**
+     * The figures `profit` and `returning` in the staff overview. A storefront from before the new
+     * staff console refuses an overview with figures it doesn't know.
+     */
+    OVERVIEW_NEW_FIGURES: z.stringbool().default(false),
     /** false: no new orders; everything else keeps working. */
     ORDERS_OPEN: z.stringbool().default(true),
     /** Who in the shop is emailed about new orders and a nearly used SMS budget, comma-separated. */

@@ -8,13 +8,20 @@ import type { Category, Prisma } from '../../generated/prisma/client.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
 import type { Catalog } from '../catalog/catalog.types.js';
 import { childrenOf } from '../catalog/category-tree.js';
-import { audienceOf, categoriesOf } from '../catalog/product-facts.js';
+import {
+  audienceOf,
+  categoriesOf,
+  photoUrl,
+} from '../catalog/product-facts.js';
+import { choices } from '../catalog/shop-options.js';
+import { recordMediaUse } from '../media/media-use.js';
 import {
   AuditService,
   changedFields,
   type Actor,
 } from '../staff/audit.service.js';
 import { categoryLabel } from './admin-product-views.js';
+import { uploadsOf } from './product-photos.js';
 import type {
   CategoryCreate,
   CategoryMove,
@@ -36,6 +43,8 @@ const AUDITED = [
   'seoTitle',
   'seoDescription',
   'hidden',
+  'imageMediaId',
+  'imageAlt',
 ] as const;
 
 const asEntity = ({ path, name }: Category) => ({
@@ -78,15 +87,32 @@ function toRow(catalog: Catalog, category: Category) {
       productCount === 0 &&
       childrenOf(catalog, category.path).length === 0,
     name: category.name,
+    seoTitle: category.seoTitle ?? '',
   };
 }
+
+const imageOf = ({
+  imageMediaId,
+  imageAlt,
+  imageWidth,
+  imageHeight,
+}: Category) =>
+  imageMediaId
+    ? {
+        mediaId: imageMediaId,
+        alt: imageAlt ?? '',
+        url: photoUrl({ mediaId: imageMediaId, src: null }),
+        width: imageWidth ?? 0,
+        height: imageHeight ?? 0,
+      }
+    : null;
 
 const toDetail = (catalog: Catalog, category: Category) => ({
   ...toRow(catalog, category),
   slug: slugOf(category.path),
   description: category.description,
-  seoTitle: category.seoTitle ?? '',
   seoDescription: category.seoDescription ?? '',
+  image: imageOf(category),
   sizeSet: category.sizeSet,
   version: category.version,
   formerPaths: category.formerPaths,
@@ -116,7 +142,7 @@ export class AdminCategoriesService {
           value: path,
           label: categoryLabel(catalog, path),
         })),
-      sizeSets: catalog.options.sizeSets.map(({ id }) => id),
+      sizeSets: choices(catalog.options.sizeSets).map(({ id }) => id),
     };
   }
 
@@ -137,7 +163,9 @@ export class AdminCategoriesService {
       const { categories, categoryByPath } = await readTree(tx);
       if (categoryByPath.get(parentId)?.kind !== 'group')
         throw badChoice('parentId');
-      if (!(await tx.sizeSet.findUnique({ where: { id: sizeSet } })))
+      if (
+        !(await tx.sizeSet.findFirst({ where: { id: sizeSet, hidden: false } }))
+      )
         throw badChoice('sizeSet');
       if (isPathTaken(categories, path)) throw slugTaken();
       const last =
@@ -151,6 +179,7 @@ export class AdminCategoriesService {
       const created = await tx.category.create({
         data: {
           ...toColumns(text),
+          ...(await imageColumns(tx, text.image)),
           path,
           kind: 'category',
           parentPath: parentId,
@@ -159,6 +188,7 @@ export class AdminCategoriesService {
           position,
         },
       });
+      await recordImage(tx, created);
       await this.audit.write(tx, actor, {
         action: 'created',
         entity: asEntity(created),
@@ -195,6 +225,7 @@ export class AdminCategoriesService {
         where: { path },
         data: {
           ...toColumns(text),
+          ...(await imageColumns(tx, text.image, before)),
           path: newPath,
           hidden,
           version: { increment: 1 },
@@ -206,6 +237,8 @@ export class AdminCategoriesService {
           }),
         },
       });
+      if (newPath !== path) await recordImage(tx, { path, imageMediaId: null });
+      await recordImage(tx, after);
       await this.audit.write(tx, actor, {
         action: 'updated',
         entity: asEntity(after),
@@ -263,6 +296,7 @@ export class AdminCategoriesService {
           'Only an empty category can be deleted. Move its products first.',
         );
       await tx.category.delete({ where: { path } });
+      await recordImage(tx, { path, imageMediaId: null });
       await this.audit.write(tx, actor, {
         action: 'deleted',
         entity: asEntity(category),
@@ -282,6 +316,42 @@ const toColumns = (
   seoTitle: text.seoTitle || null,
   seoDescription: text.seoDescription || null,
 });
+
+/** Undefined: it keeps the picture it has. Null: it has none any more. */
+async function imageColumns(
+  tx: Prisma.TransactionClient,
+  image: CategoryUpdate['image'],
+  before?: Category,
+) {
+  if (image === undefined) return {};
+  if (image === null)
+    return {
+      imageMediaId: null,
+      imageAlt: null,
+      imageWidth: null,
+      imageHeight: null,
+    };
+  const { mediaId, alt } = image;
+  if (before?.imageMediaId === mediaId) return { imageAlt: alt };
+  const [file] = await uploadsOf(tx, [mediaId]);
+  if (!file) throw badChoice('image');
+  return {
+    imageMediaId: mediaId,
+    imageAlt: alt,
+    imageWidth: file.width,
+    imageHeight: file.height,
+  };
+}
+
+const recordImage = (
+  tx: Prisma.TransactionClient,
+  { path, imageMediaId }: Pick<Category, 'path' | 'imageMediaId'>,
+) =>
+  recordMediaUse(
+    tx,
+    { entityType: 'category', entityId: path, field: 'image' },
+    imageMediaId ? [imageMediaId] : [],
+  );
 
 async function readTree(tx: Prisma.TransactionClient) {
   const categories = await tx.category.findMany({

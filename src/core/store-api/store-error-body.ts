@@ -20,7 +20,7 @@ const CODES: Record<number, string> = {
   503: 'UNAVAILABLE',
 };
 
-/** `{ error: { status, code, message, fieldErrors?, requestId } }`: every error of the storefront API. */
+/** `{ error: { status, code, message, fieldErrors?, meta?, requestId } }`: every error of the storefront API. */
 export function storeErrorBody({
   status,
   message,
@@ -36,6 +36,7 @@ export function storeErrorBody({
       ...(extra.fieldErrors !== undefined && {
         fieldErrors: extra.fieldErrors,
       }),
+      ...(extra.meta !== undefined && { meta: extra.meta }),
       requestId,
     },
   };

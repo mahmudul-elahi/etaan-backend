@@ -1,8 +1,8 @@
-import type { Order } from '@src/generated/prisma/client.js';
 import {
   newOrderEmail,
   newsEmail,
   newsSms,
+  type OrderToTell,
 } from '@src/modules/orders/order-message-texts.js';
 
 const order = {
@@ -12,11 +12,14 @@ const order = {
   phone: '+8801712345678',
   street: 'House 1, Road 2',
   total: 208_050,
+  paid: 0,
+  money: 'due',
   zoneName: 'Inside Dhaka',
   courier: 'steadfast',
+  courierInfo: { name: 'Steadfast' },
   trackingNumber: 'SF-9',
   trackingUrl: null,
-} as Order;
+} as OrderToTell;
 const SHOP = 'https://etaan.com';
 
 describe('order messages', () => {
@@ -28,6 +31,16 @@ describe('order messages', () => {
       expect(text.length).toBeLessThanOrEqual(160);
     }
     expect(newsSms('confirmed', order, SHOP)).toContain('Tk 2,080.5');
+  });
+
+  it('ask only for what is still open', () => {
+    const paid = { ...order, paid: 208_050, money: 'prepaid' as const };
+    expect(newsSms('confirmed', paid, SHOP)).toContain('nothing left to pay');
+    const back = { ...order, paid: 50_000, money: 'nothing_due' as const };
+    expect(newsSms('cancelled', back, SHOP)).toContain('send you back Tk 500');
+    expect(newsSms('shipped', { ...order, courier: 'other' }, SHOP)).toContain(
+      'with our courier',
+    );
   });
 
   it('link to the shop only when its address is known', () => {

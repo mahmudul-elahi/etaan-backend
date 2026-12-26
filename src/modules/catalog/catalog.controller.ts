@@ -15,6 +15,12 @@ export class CatalogController {
     return this.catalog.products(query);
   }
 
+  @Get('collections')
+  @ApiOperation({ summary: 'The collections that are switched on, by name' })
+  collections() {
+    return this.catalog.collections();
+  }
+
   @Get('product-index')
   @ApiOperation({ summary: 'Every product address, with the earlier ones' })
   productIndex() {

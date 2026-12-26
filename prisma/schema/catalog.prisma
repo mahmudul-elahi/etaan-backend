@@ -37,7 +37,18 @@ model Category {
   version        Int             @default(1)
   /// Earlier paths, which redirect here.
   formerPaths    String[]        @default([])
+  /// Its picture for shared links, "med_<file id>".
+  imageMediaId   String?
+  imageAlt       String?
+  imageWidth     Int?
+  imageHeight    Int?
+  /// The guide its products show; null: the one of their size set.
+  sizeGuideId    String?
+  /// Products shown before the others in the shop's own order.
+  frontProducts  String[]        @default([])
+  frontVersion   Int             @default(1)
 
+  sizeGuide        SizeGuide? @relation(fields: [sizeGuideId], references: [id], onDelete: SetNull)
   parent           Category?  @relation("CategoryTree", fields: [parentPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
   children         Category[] @relation("CategoryTree")
   products         Product[]  @relation("MainCategory")
@@ -56,7 +67,8 @@ model Product {
   id                String        @id
   /// Catalogue order; breaks ties when sorting.
   seq               Int           @unique @default(autoincrement())
-  slug              String        @unique
+  /// One product outside the bin has it (checked by the editor, one save at a time).
+  slug              String
   /// Earlier public addresses, which redirect here.
   formerSlugs       String[]      @default([])
   name              String
@@ -89,6 +101,13 @@ model Product {
   publishedAt       DateTime      @default(now())
   /// Set by the editor's saves only: stock changes don't touch it.
   updatedAt         DateTime      @default(now())
+  /// When a draft goes live by itself.
+  publishAt         DateTime?
+  /// What a piece costs the shop, poisha. For owners and admins only: never in a public answer.
+  cost              Int?
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt         DateTime?
+  deletedBy         String?
 
   category   Category        @relation("MainCategory", fields: [categoryPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
   ageGroup   Category?       @relation("AgeGroup", fields: [ageGroupPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
@@ -99,6 +118,7 @@ model Product {
 
   @@index([categoryPath])
   @@index([ageGroupPath])
+  @@index([slug])
 }
 
 /// Stock of one colour and size.
@@ -107,6 +127,8 @@ model ProductSku {
   colour    String
   size      String
   qty       Int    @default(0)
+  /// Printed on the tag; empty: the SKU's id.
+  barcode   String @default("")
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
@@ -132,12 +154,18 @@ model ProductPhoto {
 }
 
 model FlashSale {
-  id       String   @id
-  title    String
+  id               String    @id
+  title            String
   /// Where "Shop the sale" goes.
-  href     String   @default("/c/sale")
-  startsAt DateTime
-  endsAt   DateTime
+  href             String    @default("/c/sale")
+  startsAt         DateTime
+  endsAt           DateTime
+  /// How many of one item a customer may buy in it.
+  perCustomerLimit Int       @default(2)
+  version          Int       @default(1)
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt        DateTime?
+  deletedBy        String?
 
   items FlashSaleItem[]
 
@@ -168,23 +196,27 @@ model CatalogState {
 // the size set's id), so a row that products use must not be deleted or get another code.
 
 model Colour {
-  code     String @id
+  code     String  @id
   name     String
   /// "#1F2A44"
   swatch   String
   position Int
+  /// No longer a choice for new products.
+  hidden   Boolean @default(false)
 }
 
 model Fit {
-  code     String @id
+  code     String  @id
   name     String
   position Int
+  hidden   Boolean @default(false)
 }
 
 model Season {
-  code     String @id
+  code     String  @id
   name     String
   position Int
+  hidden   Boolean @default(false)
 }
 
 model ProductType {
@@ -193,13 +225,16 @@ model ProductType {
   /// Trousers and the like: they get the size guide for bottoms.
   bottoms  Boolean @default(false)
   position Int
+  hidden   Boolean @default(false)
 }
 
 /// The sizes a kind of garment comes in, smallest first.
 model SizeSet {
   id       String   @id
+  name     String   @default("")
   sizes    String[]
   position Int
+  hidden   Boolean  @default(false)
 
   guides SizeGuide[]
 }
@@ -212,7 +247,8 @@ enum GarmentDiagram {
 /// Garment measurements in centimetres, laid flat.
 model SizeGuide {
   id           String         @id
-  sizeSetId    String
+  /// The set it is the usual guide of; null for the guides staff add.
+  sizeSetId    String?
   title        String
   /// Which drawing the storefront shows.
   diagram      GarmentDiagram
@@ -221,8 +257,62 @@ model SizeGuide {
   /// [{ code, cm }]: one number per measurement.
   sizes        Json
   position     Int
+  version      Int            @default(1)
+  updatedAt    DateTime       @default(now())
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt    DateTime?
+  deletedBy    String?
 
-  sizeSet SizeSet @relation(fields: [sizeSetId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  sizeSet    SizeSet?   @relation(fields: [sizeSetId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  categories Category[]
 
   @@index([sizeSetId])
+}
+
+/// The other lists of the shop: order-tags, expense-kinds and return-reasons.
+model ListEntry {
+  kind     String
+  id       String
+  name     String
+  hidden   Boolean @default(false)
+  position Int
+
+  @@id([kind, id])
+}
+
+/// The version of each of the shop's eight lists, whichever table it is in.
+model ShopList {
+  kind    String @id
+  version Int    @default(1)
+}
+
+/// Products staff put together, in their order.
+model Collection {
+  id         String    @id
+  name       String
+  active     Boolean   @default(false)
+  productIds String[]
+  version    Int       @default(1)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @default(now())
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt  DateTime?
+  deletedBy  String?
+}
+
+/// One change to many products at once, which can be taken back for a day.
+model ProductChange {
+  id     String    @id
+  at     DateTime  @default(now())
+  by     String
+  reason String
+  /// product-changes.schemas.ts
+  change Json
+  /// The season or collection it put them in.
+  target String?
+  /// [{ id, version, before }]: each product's version after it, and what it was.
+  items  Json
+  backAt DateTime?
+
+  @@index([at])
 }

@@ -1,4 +1,8 @@
-import type { CatalogProduct, PricedProduct } from './catalog.types.js';
+import type {
+  Catalog,
+  CatalogProduct,
+  PricedProduct,
+} from './catalog.types.js';
 import type { ProductFilters } from './catalog.schemas.js';
 import { money, productStock } from './product-facts.js';
 import { colourOf, labelled, type ShopOptions } from './shop-options.js';
@@ -45,6 +49,14 @@ export const sortProducts = (
   products: PricedProduct[],
   sort: ProductFilters['sort'],
 ) => (sort === 'relevance' ? products : products.toSorted(ORDER[sort]));
+
+/** The collections that are switched on, by name. */
+export const activeCollections = ({ collections }: Catalog) => ({
+  items: collections
+    .filter(({ active }) => active)
+    .map(({ id, name }) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name)),
+});
 
 /** One page. A page past the end is empty, not an error. */
 export function pageOf<T>(items: T[], page: number, pageSize: number) {

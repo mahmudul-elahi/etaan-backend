@@ -13,13 +13,25 @@ const image = z.object({
 const productQuery = z.object({
   /** Left out: the whole shop. */
   category: z.string().optional(),
+  /** What staff put together. */
+  collection: z.string().optional(),
   sort: z.string(),
   pageSize: z.int().min(1).max(24),
 });
 
-/** The parts a page is made of. `tileGrid` names categories; their pictures come from the catalogue. */
+const placed = {
+  id: z.string().optional(),
+  /** Staff see it, the shop doesn't. */
+  hidden: z.boolean().optional(),
+};
+
+/**
+ * The parts a page is made of. A tile that only names a category gets its title and its picture
+ * from the catalogue; `categories` is the short way to write a grid of those.
+ */
 const sectionSchema = z.discriminatedUnion('type', [
   z.object({
+    ...placed,
     type: z.literal('heroBanner'),
     desktopImage: image,
     mobileImage: image,
@@ -28,22 +40,34 @@ const sectionSchema = z.discriminatedUnion('type', [
     ctaLabel: z.string(),
   }),
   z.object({
+    ...placed,
     type: z.literal('promoBanner'),
     desktopImage: image,
     mobileImage: image,
     href: path,
   }),
   z.object({
+    ...placed,
     type: z.literal('tileGrid'),
     title: z.string(),
-    categories: z.array(z.string()),
+    categories: z.array(z.string()).optional(),
+    tiles: z
+      .array(
+        z.union([
+          z.object({ category: z.string() }),
+          z.object({ title: z.string(), href: path, image }),
+        ]),
+      )
+      .optional(),
   }),
   z.object({
+    ...placed,
     type: z.literal('tabbedRail'),
     title: z.string(),
     tabs: z.array(z.object({ label: z.string(), query: productQuery })),
   }),
   z.object({
+    ...placed,
     type: z.literal('productRail'),
     title: z.string(),
     query: productQuery,
@@ -93,6 +117,26 @@ export const settingSchemas = {
     /** How long items are held: a guest after each screen, and anyone at most. */
     guestHoldMinutes: z.int().positive(),
     maxHoldMinutes: z.int().positive(),
+  }),
+  /** Who the shop is: footer, contact page, invoice and packing slip. */
+  store: z.object({
+    name: z.string(),
+    phone: z.string(),
+    email: z.string(),
+    address: z.string(),
+    openingHours: z.string(),
+    social: z.object({
+      facebook: z.string(),
+      instagram: z.string(),
+      youtube: z.string(),
+      tiktok: z.string(),
+    }),
+  }),
+  invoice: z.object({
+    /** The shop's VAT number: 13 digits, or empty. */
+    bin: z.string(),
+    /** Inside the prices; null: no VAT. */
+    vatPercent: z.number().positive().max(100).nullable(),
   }),
 };
 

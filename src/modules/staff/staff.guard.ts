@@ -14,20 +14,32 @@ import { BrowserLimits } from '../../core/store-api/browser-limits.js';
 import { authorizationOf } from '../../core/store-api/browser.js';
 import { clientIp } from '../../core/store-api/client-ip.js';
 import {
-  StoreError,
+  forbidden,
   unauthenticated,
 } from '../../core/store-api/store-error.js';
 import type { Staff } from '../../generated/prisma/client.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import type { Actor } from './audit.service.js';
-import { permissionsOf, type Permission } from './permissions.js';
+import type { Permission } from './permissions.js';
+import { RolesService } from './roles.service.js';
 
 const PERMISSION_KEY = 'staffPermission';
 
 export interface SignedInStaff extends Actor {
   staff: Staff;
+  /** As of this request: a change of their role counts from the next one. */
+  permissions: Permission[];
+  sessionId: string;
   /** When the access token ends. */
   expiresAt: Date;
+}
+
+export const may = (staff: SignedInStaff, permission: Permission) =>
+  staff.permissions.includes(permission);
+
+/** For what a route's own `@StaffCan` can't tell: a right that depends on the body. */
+export function assertMay(staff: SignedInStaff, permission: Permission): void {
+  if (!may(staff, permission)) throw forbidden();
 }
 
 type StaffRequest = Request & { staffMember?: SignedInStaff };
@@ -44,33 +56,43 @@ export const requestOrigin = (request: Request) => ({
 export class StaffGuard implements CanActivate {
   constructor(
     private readonly sessions: SessionsService,
+    private readonly roles: RolesService,
     private readonly reflector: Reflector,
     private readonly limits: BrowserLimits,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<StaffRequest>();
-    const { staff, expiresAt } = await this.sessions.authenticate(
+    const { id, staff, expiresAt } = await this.sessions.authenticate(
       'staff',
       authorizationOf(request),
     );
     if (!staff || staff.disabledAt) throw unauthenticated();
-    const permission = this.reflector.getAllAndOverride<Permission | undefined>(
-      PERMISSION_KEY,
-      [context.getHandler(), context.getClass()],
-    );
-    if (permission && !permissionsOf(staff.role).includes(permission))
-      throw new StoreError(403, 'FORBIDDEN', 'Forbidden.');
+    const needed =
+      this.reflector.getAllAndOverride<Permission[] | undefined>(
+        PERMISSION_KEY,
+        [context.getHandler(), context.getClass()],
+      ) ?? [];
+    const { permissions, roleName } = await this.roles.accessOf(staff.role);
+    if (needed.length > 0 && !needed.some((code) => permissions.includes(code)))
+      throw forbidden();
     await this.limits.checkStaff(request, staff.id);
-    request.staffMember = { staff, expiresAt, ...requestOrigin(request) };
+    request.staffMember = {
+      staff,
+      permissions,
+      roleName,
+      sessionId: id,
+      expiresAt,
+      ...requestOrigin(request),
+    };
     return true;
   }
 }
 
-/** A route for signed-in staff who have this permission (any staff member when none is given). */
-export const StaffCan = (permission?: Permission) =>
+/** A route for signed-in staff with this permission, or one of these; for all staff without any. */
+export const StaffCan = (...permissions: Permission[]) =>
   applyDecorators(
-    SetMetadata(PERMISSION_KEY, permission),
+    SetMetadata(PERMISSION_KEY, permissions),
     UseGuards(StaffGuard),
     ApiBearerAuth(),
   );

@@ -5,3 +5,5 @@ process.env.REDIS_KEY_PREFIX = `etaan-e2e:${process.pid}-${Date.now()}:`;
 process.env.REQUEST_LOGGING = 'false';
 // The tests share the dev database: its old bags and photos aren't theirs to clean up.
 process.env.UPKEEP_ENABLED = 'false';
+// As with the newest storefront.
+process.env.OVERVIEW_NEW_FIGURES = 'true';

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { env } from '../../core/config/env.validation.js';
 import { addDays } from '../../core/time/dhaka-day.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
 import type { Catalog } from '../catalog/catalog.types.js';
@@ -6,8 +7,7 @@ import { stockLines } from '../catalog/product-facts.js';
 import { AdminOrdersService } from '../orders/admin-orders.service.js';
 import { OrderStatsService } from '../orders/order-stats.service.js';
 import { AuditService } from '../staff/audit.service.js';
-import { permissionsOf } from '../staff/permissions.js';
-import type { SignedInStaff } from '../staff/staff.guard.js';
+import { may, type SignedInStaff } from '../staff/staff.guard.js';
 import { overviewPeriod, type OverviewQuery } from './overview-period.js';
 
 const LIST_SIZE = 5;
@@ -22,12 +22,14 @@ export class OverviewService {
     private readonly audit: AuditService,
   ) {}
 
-  async overview(query: OverviewQuery, { staff }: SignedInStaff) {
+  async overview(query: OverviewQuery, staff: SignedInStaff) {
     const { from, to, days } = overviewPeriod(query, new Date());
     const period = { from, to };
     const before = { from: addDays(from, -days), to: addDays(to, -days) };
     // Recent orders name customers.
-    const mayRead = permissionsOf(staff.role).includes('orders.view');
+    const mayRead = may(staff, 'orders.view');
+    const newFigures = env().OVERVIEW_NEW_FIGURES;
+    const mayCost = newFigures && may(staff, 'products.cost');
     const [now, then, sales, salesBefore, topProducts, recentOrders] =
       await Promise.all([
         this.stats.totals(period),
@@ -36,6 +38,15 @@ export class OverviewService {
         this.stats.salesByDay(before),
         this.stats.topProducts(period, LIST_SIZE),
         mayRead ? this.orders.newest(LIST_SIZE) : null,
+      ]);
+    const [cost, costBefore, returning, returningBefore, bySource, sizes] =
+      await Promise.all([
+        mayCost ? this.stats.cost(period) : 0,
+        mayCost ? this.stats.cost(before) : 0,
+        this.stats.returning(period),
+        this.stats.returning(before),
+        this.stats.bySource(period),
+        this.stats.bestSizes(period, LIST_SIZE),
       ]);
     const kpi = <
       K extends 'sales' | 'orders' | 'aov' | 'returnRate' | 'codDue',
@@ -51,6 +62,26 @@ export class OverviewService {
         kpi('aov', 'money'),
         kpi('returnRate', 'percent'),
         { ...kpi('codDue', 'money'), count: now.codDueOrders },
+        ...(mayCost
+          ? [
+              {
+                key: 'profit' as const,
+                format: 'money' as const,
+                value: now.sales - cost,
+                previous: then.sales - costBefore,
+              },
+            ]
+          : []),
+        ...(newFigures
+          ? [
+              {
+                key: 'returning' as const,
+                format: 'percent' as const,
+                value: returning,
+                previous: returningBefore,
+              },
+            ]
+          : []),
       ],
       revenue: Array.from({ length: days }, (_, day) => {
         const date = addDays(from, day);
@@ -62,6 +93,8 @@ export class OverviewService {
       }),
       topProducts,
       ordersByStatus: now.byStatus,
+      ordersBySource: bySource,
+      bestSizes: sizes,
       recentOrders,
       lowStock: lowStock(await this.catalog.read()),
       recentActivity: await this.audit.latest(LIST_SIZE),
@@ -83,6 +116,7 @@ export const lowStock = ({ active }: Pick<Catalog, 'active'>) =>
       return [
         {
           id: `${product.id}:${lowest.size}`,
+          productId: product.id,
           name: `${product.name} · ${lowest.size}`,
           left: lowest.qty,
           // The product's own limit (≥ 1 here, since left > 0 and left ≤ limit), for the stock bar.

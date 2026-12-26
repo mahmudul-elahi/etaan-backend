@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { categoryPathSchema, slugSchema } from '../../core/store-api/slug.js';
+import { id } from '../../core/store-api/fields.js';
+import { categoryPathSchema } from '../../core/store-api/slug.js';
 
 /** `?size=S&size=M`: one value arrives as text, several as a list, none as nothing. */
 const codes = z.preprocess(
@@ -38,7 +39,9 @@ const filtersSchema = z.object({
 export const productListSchema = filtersSchema.extend({
   category: categoryPathSchema.optional(),
   /** Only products of this flash sale, while it runs. */
-  flashSale: slugSchema.optional(),
+  flashSale: id.optional(),
+  /** What staff put together, in their order. */
+  collection: id.optional(),
 });
 export const searchSchema = filtersSchema.extend({
   q: z.string().trim().min(1).max(100),

@@ -13,12 +13,20 @@ import { CartService } from '../cart/cart.service.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
 import type { Catalog } from '../catalog/catalog.types.js';
 import { priceAt } from '../catalog/product-facts.js';
-import { findSku, keyOf } from '../catalog/sku.js';
+import { findSku, keyOf, type SkuKey } from '../catalog/sku.js';
 import { ShopSettingsService } from '../content/shop-settings.service.js';
+import { isBlocked } from '../customers/customer-records.js';
 import type { Address } from '../orders/address.js';
 import { deliveryTo } from '../orders/delivery.js';
+import { assertFlashLimits } from '../orders/order-lines.js';
 import { OrderMessagesService } from '../orders/order-messages.service.js';
+import { amountsFor } from '../orders/order-pricing.js';
 import { OrdersService } from '../orders/orders.service.js';
+import {
+  checkCode,
+  subtotalOf,
+  type PricedLine,
+} from '../promotions/discount-rules.js';
 import { ownerOf, type Shopper } from '../store-auth/shopper.guard.js';
 import { StoreOtpService } from '../store-auth/store-otp.service.js';
 import {
@@ -88,11 +96,23 @@ export class CheckoutService {
       if (!(await areFree(tx, catalog, open?.id ?? null, lines, now)))
         throw conflict('OUT_OF_STOCK', 'Someone else is buying the last ones.');
 
+      const address = open && addressIn(open);
+      const priced = await this.price(
+        step,
+        lines,
+        address,
+        await this.cart.code(tx, owner),
+      );
       const data = {
         ...holdTimes(open, shopper.user !== null, rules.checkout, now),
         userId: shopper.user?.id,
         sessionHash: shopper.sessionHash,
         paymentMethod: null,
+        ...shownAmounts(rules, priced, address),
+        // They are back.
+        result: 'open' as const,
+        resultBy: null,
+        notifiedAt: null,
       };
       const createMany = { data: lines };
       return this.show(
@@ -183,6 +203,8 @@ export class CheckoutService {
       if (!address || !paymentMethod) throw incomplete();
       if (needsPhoneCode(checkout, shopper.user)) throw confirmPhone();
 
+      if (await isBlocked(tx, address.phone))
+        throw conflict('PHONE_BLOCKED', 'This number cannot order here.');
       const userId = shopper.user?.id ?? checkout.userId;
       await assertUnderLimits(tx, rules, address.phone, userId, now);
 
@@ -194,10 +216,33 @@ export class CheckoutService {
       const lines = checkout.lines.map((line) => {
         // There: `areFree` just looked at each.
         const sku = findSku(catalog, line)!;
-        const price = priceAt(catalog, sku.product, now).currentPrice;
-        return { ...line, sku, price };
+        const { currentPrice: price, currentCompareAt } = priceAt(
+          catalog,
+          sku.product,
+          now,
+        );
+        return { ...line, sku, price, onSale: currentCompareAt !== null };
       });
-      if (lines.some(({ price }, i) => price !== checkout.lines[i]?.price)) {
+      await assertFlashLimits(tx, catalog, address.phone, lines, now);
+      // The code is checked again here, where nobody else can use it at the same moment.
+      const priced = await this.price(
+        step,
+        lines,
+        address,
+        checkout.discountCode,
+      );
+      const amounts = amountsFor(
+        rules.delivery,
+        address.districtCode,
+        priced.subtotal,
+        priced,
+      );
+      if (
+        lines.some(({ price }, i) => price !== checkout.lines[i]?.price) ||
+        priced.code !== checkout.discountCode ||
+        priced.discount !== checkout.discountAmount ||
+        (checkout.fee !== null && amounts.deliveryFee !== checkout.fee)
+      ) {
         // The customer sees the new prices and says yes to them first. Saved, so not thrown here.
         for (const { position, price } of lines)
           await tx.checkoutLine.update({
@@ -209,8 +254,10 @@ export class CheckoutService {
       }
       if (!isWithinCodLimit(checkout, rules)) throw codLimit();
 
-      const { subtotal, fee } = amountsOf(checkout, rules);
+      const { code, codeId } = priced;
       const order = await this.orders.create(tx, catalog, {
+        source: 'web',
+        by: null,
         checkoutId: id,
         userId,
         sessionHash: checkout.sessionHash,
@@ -218,8 +265,8 @@ export class CheckoutService {
         paymentMethod,
         delivery: deliveryTo(rules.delivery, address.districtCode),
         lines,
-        subtotal,
-        deliveryFee: fee ?? 0,
+        amounts,
+        discount: code === null ? null : { id: codeId, code },
       });
       await this.catalog.markChanged(tx);
       // Placed, so it holds nothing any more.
@@ -266,23 +313,68 @@ export class CheckoutService {
 
   /** Saves a finished screen and holds the items again; saves nothing when they are gone. */
   private async finish(
-    { tx, catalog, rules, shopper, now }: Step,
+    step: Step,
     checkout: FullCheckout,
     change: { address?: Address; paymentMethod?: PaymentMethod },
   ): Promise<FullCheckout> {
-    const { id, lines } = checkout;
+    const { tx, catalog, rules, shopper, now } = step;
+    const { id } = checkout;
+    const lines = await tx.checkoutLine.findMany({
+      where: { checkoutId: id },
+      orderBy: { position: 'asc' },
+    });
     if (!(await areFree(tx, catalog, id, lines, now)))
       throw reservationExpired();
+    const address = change.address ?? addressIn(checkout);
+    const code = await this.cart.code(tx, ownerOf(shopper));
     return tx.checkout.update({
       where: { id },
       data: {
         ...change,
+        phone: address?.phone,
+        ...shownAmounts(
+          rules,
+          await this.price(step, lines, address, code),
+          address,
+        ),
         ...holdTimes(checkout, shopper.user !== null, rules.checkout, now),
         // Signed in on the way: from here on it is the customer's.
         userId: shopper.user?.id,
       },
       include: checkoutRows,
     });
+  }
+
+  /** Items at these prices → code. A code that doesn't work now takes nothing off. */
+  private async price(
+    { tx, catalog, now }: Step,
+    lines: (SkuKey & Omit<PricedLine, 'onSale'>)[],
+    address: Address | null,
+    code: string | null,
+  ) {
+    const priced = lines.map((line) => {
+      const sku = findSku(catalog, line);
+      return {
+        ...line,
+        onSale:
+          sku !== undefined &&
+          priceAt(catalog, sku.product, now).currentCompareAt !== null,
+      };
+    });
+    const found = code
+      ? await checkCode(tx, code, priced, {
+          phone: address?.phone ?? null,
+          now,
+        })
+      : null;
+    const used = found?.ok ? found : null;
+    return {
+      subtotal: subtotalOf(priced),
+      code: used?.discount.code ?? null,
+      codeId: used?.discount.id,
+      discount: used?.amount ?? 0,
+      freeDelivery: used?.discount.kind === 'free_delivery',
+    };
   }
 
   /**
@@ -338,6 +430,27 @@ export class CheckoutService {
     return { type: 'phone' as const, value: address.phone };
   }
 }
+
+interface Priced {
+  subtotal: number;
+  code: string | null;
+  discount: number;
+  freeDelivery: boolean;
+}
+
+/** Kept with the checkout: what the customer sees, and has to say yes to again when it changes. */
+const shownAmounts = (
+  { delivery }: CheckoutRules,
+  priced: Priced,
+  address: Address | null,
+) => ({
+  fee: address
+    ? amountsFor(delivery, address.districtCode, priced.subtotal, priced)
+        .deliveryFee
+    : null,
+  discountCode: priced.code,
+  discountAmount: priced.discount,
+});
 
 const isWithinCodLimit = (checkout: FullCheckout, rules: CheckoutRules) =>
   amountsOf(checkout, rules).total <= rules.checkout.codMaxAmount;

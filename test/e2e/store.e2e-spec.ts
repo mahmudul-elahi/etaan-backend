@@ -11,7 +11,7 @@ import { configureApp } from '@src/core/config/app.setup.js';
 import { env } from '@src/core/config/env.validation.js';
 import { PrismaService } from '@src/core/database/prisma.service.js';
 import type { Identifier } from '@src/core/identifier/identifier.js';
-import type { StaffRole } from '@src/generated/prisma/enums.js';
+import type { BuiltInRole } from '@src/modules/staff/permissions.js';
 import { OtpSender } from '@src/modules/auth/otp/otp-sender.js';
 import { toFileId } from '@src/modules/media/media-id.js';
 import { MediaFilesService } from '@src/modules/media/media-files.service.js';
@@ -66,8 +66,8 @@ describe('Storefront API (e2e)', () => {
   const otherPhone = `+880181${digits}`;
   const email = `store-${run}@test.local`;
   const contacts = [phone, otherPhone, email];
-  const staffEmail = (role: StaffRole) => `store-${role}-${run}@test.local`;
-  const staff = new Map<StaffRole, { id: string; secret: string }>();
+  const staffEmail = (role: BuiltInRole) => `store-${role}-${run}@test.local`;
+  const staff = new Map<BuiltInRole, { id: string; secret: string }>();
   const mediaIds: string[] = [];
 
   const call = async (
@@ -361,7 +361,7 @@ describe('Storefront API (e2e)', () => {
       photos: [] as object[],
     };
 
-    const passwordStep = async (role: StaffRole) => {
+    const passwordStep = async (role: BuiltInRole) => {
       const res = await call('post', '/admin/auth/login', {
         body: { email: staffEmail(role), password: PASSWORD },
       });
@@ -370,7 +370,7 @@ describe('Storefront API (e2e)', () => {
     };
     const codeStep = (challengeId: string, code: string) =>
       call('post', '/admin/auth/verify-2fa', { body: { challengeId, code } });
-    const signIn = async (role: StaffRole) => {
+    const signIn = async (role: BuiltInRole) => {
       const code = totpCode(staff.get(role)!.secret, totpStep(Date.now()));
       const res = await codeStep(await passwordStep(role), code);
       expect(res.status).toBe(200);

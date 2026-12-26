@@ -1,0 +1,140 @@
+// Money staff write down (src/modules/billing), couriers and what they pay out, and expenses. No
+// row here is ever changed or deleted, except couriers and expenses. Money is poisha.
+
+enum PaymentDirection {
+  in
+  out
+}
+
+enum PayMethod {
+  cash
+  bkash
+  nagad
+  rocket
+  bank
+  courier
+}
+
+model Payment {
+  id         String           @id
+  at         DateTime         @default(now())
+  orderId    String
+  direction  PaymentDirection
+  method     PayMethod
+  amount     Int
+  reference  String?
+  by         String
+  note       String?
+  /// The payment this one takes back.
+  reversalOf String?          @unique
+  /// Written by a payout or a refund, and only undone there.
+  payoutId   String?
+  returnId   String?
+
+  order  Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payout Payout? @relation(fields: [payoutId], references: [id], onDelete: Restrict)
+
+  @@index([at])
+  @@index([orderId])
+  @@index([payoutId])
+}
+
+model Courier {
+  id           String    @id
+  name         String
+  phone        String    @default("")
+  /// "" or an https address with {number} in it.
+  trackingLink String    @default("")
+  /// What it charges the shop per parcel. Customers never see it.
+  feeInside    Int       @default(0)
+  feeOutside   Int       @default(0)
+  active       Boolean   @default(true)
+  version      Int       @default(1)
+  createdAt    DateTime  @default(now())
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt    DateTime?
+  deletedBy    String?
+
+  orders  Order[]
+  payouts Payout[]
+}
+
+enum PayoutStatus {
+  matched
+  short
+  over
+  explained
+}
+
+/// Money a courier paid the shop, for these parcels.
+model Payout {
+  id          String       @id
+  courierId   String
+  /// Bangladesh day.
+  paidAt      String
+  reference   String
+  received    Int
+  /// Cash of the parcels less the courier's fees.
+  expected    Int
+  status      PayoutStatus
+  note        String
+  explanation String?
+  by          String
+  version     Int          @default(1)
+  createdAt   DateTime     @default(now())
+
+  courier  Courier        @relation(fields: [courierId], references: [id], onDelete: Restrict)
+  parcels  PayoutParcel[]
+  payments Payment[]
+
+  @@index([courierId])
+  @@index([paidAt])
+}
+
+model PayoutParcel {
+  payoutId String
+  /// In one payout at most.
+  orderId  String @unique
+  cash     Int
+  fee      Int
+
+  payout Payout @relation(fields: [payoutId], references: [id], onDelete: Cascade)
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@id([payoutId, orderId])
+}
+
+model Expense {
+  id        String    @id
+  /// Bangladesh day.
+  day       String
+  /// An id of the list "expense-kinds".
+  category  String
+  amount    Int
+  note      String
+  by        String
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  /// In the bin since then; deleted for good 30 days later.
+  deletedAt DateTime?
+  deletedBy String?
+
+  @@index([day])
+}
+
+/// An expense of every month, added by itself on its day.
+model RepeatingExpense {
+  id        String   @id
+  category  String
+  amount    Int
+  note      String
+  /// 1 to 28.
+  day       Int
+  active    Boolean  @default(true)
+  /// The next day it is added on; null while paused.
+  nextOn    String?
+  lastOn    String?
+  by        String
+  version   Int      @default(1)
+  createdAt DateTime @default(now())
+}

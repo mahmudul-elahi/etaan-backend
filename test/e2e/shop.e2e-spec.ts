@@ -10,7 +10,7 @@ import { AppModule } from '@src/app.module.js';
 import { configureApp } from '@src/core/config/app.setup.js';
 import { PrismaService } from '@src/core/database/prisma.service.js';
 import type { Identifier } from '@src/core/identifier/identifier.js';
-import type { StaffRole } from '@src/generated/prisma/enums.js';
+import type { BuiltInRole } from '@src/modules/staff/permissions.js';
 import { MailService } from '@src/integrations/mail/mail.service.js';
 import { SMS_GATEWAY } from '@src/integrations/sms/sms.module.js';
 import {
@@ -130,7 +130,7 @@ describe('Bag, checkout and orders (e2e)', () => {
   const mail = { send: vi.fn(async () => undefined) };
   // Not the time: specs start in the same millisecond, and each deletes what has its name.
   const run = randomUUID().slice(0, 8);
-  const staff = new Map<StaffRole, string>();
+  const staff = new Map<BuiltInRole, string>();
   const staffIds: string[] = [];
   const phones: string[] = [];
   const start = Number(String(Date.now()).slice(-7));
@@ -159,7 +159,7 @@ describe('Bag, checkout and orders (e2e)', () => {
     const { data, meta, error } = res.body;
     return { status: res.status, data, meta, error };
   };
-  const as = (role: StaffRole, method: Method, path: string, body?: object) =>
+  const as = (role: BuiltInRole, method: Method, path: string, body?: object) =>
     call(method, `/admin${path}`, { body, token: staff.get(role) });
 
   let products = 0;
@@ -691,7 +691,7 @@ describe('Bag, checkout and orders (e2e)', () => {
   });
 
   describe('staff', () => {
-    const move = (role: StaffRole, id: string, body: object) =>
+    const move = (role: BuiltInRole, id: string, body: object) =>
       as(role, 'post', `/orders/${id}/status`, body);
     const parcel = (trackingNumber: string) => ({
       courier: { courier: 'pathao', trackingNumber, url: null },

@@ -7,19 +7,22 @@ import { CatalogStore } from './catalog.store.js';
 import type { CatalogProduct } from './catalog.types.js';
 import {
   breadcrumbsOf,
+  categoryImage,
   childrenOf,
   hrefOf,
+  inShopOrder,
   productsIn,
   toSummary,
 } from './category-tree.js';
 import {
+  activeCollections,
   facetsOf,
   filterProducts,
   pageOf,
   searchProducts,
   sortProducts,
 } from './listing.js';
-import { sizeGuideRows } from './size-guide.js';
+import { measuredRows } from './size-guide.js';
 import { audienceOf, priceAt } from './product-facts.js';
 import { toAvailability, toCard, toDetail } from './product-views.js';
 
@@ -55,6 +58,7 @@ export class CatalogService {
       category: {
         ...toSummary(category),
         description: category.description,
+        image: categoryImage(category),
         ...(category.seoTitle && { seoTitle: category.seoTitle }),
         ...(category.seoDescription && {
           seoDescription: category.seoDescription,
@@ -69,19 +73,31 @@ export class CatalogService {
     };
   }
 
-  async products({ category: path, flashSale, ...filters }: ProductListQuery) {
+  async products({
+    category: path,
+    flashSale,
+    collection: collectionId,
+    ...filters
+  }: ProductListQuery) {
     const catalog = await this.store.read();
     const now = new Date();
     const category = path ? catalog.categoryByPath.get(path) : undefined;
     if (path && !category) throw notFound('Category not found.');
-    const listed = category
-      ? productsIn(catalog, category, now)
+    let listed = category
+      ? inShopOrder(category, productsIn(catalog, category, now))
       : catalog.active.map((product) => priceAt(catalog, product, now));
-    const onSale = flashSale
-      ? listed.filter((product) => product.flashSaleId === flashSale)
-      : listed;
+    if (flashSale)
+      listed = listed.filter((product) => product.flashSaleId === flashSale);
+    if (collectionId) {
+      const collection = catalog.collections.find(
+        ({ id, active }) => id === collectionId && active,
+      );
+      listed = (collection?.productIds ?? []).flatMap(
+        (id) => listed.find((product) => product.id === id) ?? [],
+      );
+    }
     const { items, pagination } = pageOf(
-      sortProducts(filterProducts(onSale, filters), filters.sort),
+      sortProducts(filterProducts(listed, filters), filters.sort),
       filters.page,
       filters.pageSize,
     );
@@ -89,6 +105,11 @@ export class CatalogService {
       items.map((product) => toCard(catalog, product)),
       { pagination },
     );
+  }
+
+  /** What the shop has a page for, /collections/<id>. */
+  async collections() {
+    return activeCollections(await this.store.read());
   }
 
   /** Every address, for the sitemap and redirects. */
@@ -153,9 +174,9 @@ export class CatalogService {
 
   async sizeGuide(id: string) {
     const guide = await this.prisma.sizeGuide.findUnique({ where: { id } });
-    if (!guide) throw notFound('Size guide not found.');
-    const { title, diagram } = guide;
-    return { id, title, diagram, ...sizeGuideRows.parse(guide) };
+    const rows = guide && !guide.deletedAt && measuredRows(guide);
+    if (!rows) throw notFound('Size guide not found.');
+    return { id, title: guide.title, diagram: guide.diagram, ...rows };
   }
 
   async search({ q, ...filters }: SearchQuery) {

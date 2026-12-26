@@ -50,6 +50,7 @@ const sale = {
   id: 'sale',
   startsAt: new Date('2026-12-22T00:00:00Z'),
   endsAt: new Date('2026-12-23T00:00:00Z'),
+  perCustomerLimit: 2,
   items: [{ productId: 'prd_1', price: 70_000 }],
 };
 
@@ -87,6 +88,7 @@ describe('the bag', () => {
       catalog,
       'cart',
       bagLines(catalog, [{ ...key, qty, seenPrice }], NOW),
+      null,
     );
   };
 
@@ -136,8 +138,20 @@ describe('stock staff have to refill', () => {
       product([1], { id: 'prd_3', name: 'Polo' }),
     ];
     expect(lowStock({ active })).toEqual([
-      { id: 'prd_3:M', name: 'Polo · M', left: 1, threshold: 5 },
-      { id: 'prd_1:L', name: 'Oxford shirt · L', left: 2, threshold: 5 },
+      {
+        id: 'prd_3:M',
+        productId: 'prd_3',
+        name: 'Polo · M',
+        left: 1,
+        threshold: 5,
+      },
+      {
+        id: 'prd_1:L',
+        productId: 'prd_1',
+        name: 'Oxford shirt · L',
+        left: 2,
+        threshold: 5,
+      },
     ]);
   });
 });

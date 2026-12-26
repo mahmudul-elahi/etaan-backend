@@ -26,7 +26,7 @@ import { PHOTO_TYPE } from './product-photos.js';
 const UPLOAD_TTL = 15 * 60_000;
 /** The console shrinks photos before it sends them. */
 export const MAX_BYTES = 3 * 1024 * 1024;
-const MAX_SIDE = 2000;
+const MAX_SIDE = 2400;
 
 const side = z.int().min(1).max(MAX_SIDE);
 export const uploadRequestSchema = z.object({
@@ -114,15 +114,21 @@ export class PhotoUploadsService {
 
   /** Keeps the photo. From here on it can be put on a product. Asking twice is fine. */
   async confirm(mediaId: string) {
-    const fileId = toFileId(mediaId);
-    const saved = fileId
-      ? await this.prisma.mediaFile.findUnique({ where: { id: fileId } })
-      : null;
-    if (saved?.width && saved.height)
-      return answer(mediaId, saved.width, saved.height);
+    const before = await this.kept(mediaId);
+    if (before) return before;
 
-    const { fileId: id, announced } = await this.find(mediaId);
-    const bytes = await this.uploaded(id, announced);
+    let upload: { fileId: string; announced: Announced };
+    let bytes: Buffer;
+    try {
+      upload = await this.find(mediaId);
+      bytes = await this.uploaded(upload.fileId, upload.announced);
+    } catch (error) {
+      // Confirmed twice at once: the other call may have kept it and cleaned up since we looked.
+      const meanwhile = await this.kept(mediaId);
+      if (meanwhile) return meanwhile;
+      throw error;
+    }
+    const { fileId: id, announced } = upload;
     const key = photoKey(id);
     await this.disk.put(key, bytes, {
       contentType: PHOTO_TYPE,
@@ -178,6 +184,17 @@ export class PhotoUploadsService {
     });
     // The length is signed too, but browsers send it by themselves and refuse to be told.
     return { url, method, headers: { 'Content-Type': PHOTO_TYPE } };
+  }
+
+  /** The answer for a photo that is confirmed already. */
+  private async kept(mediaId: string) {
+    const fileId = toFileId(mediaId);
+    const saved = fileId
+      ? await this.prisma.mediaFile.findUnique({ where: { id: fileId } })
+      : null;
+    return saved?.width && saved.height
+      ? answer(mediaId, saved.width, saved.height)
+      : null;
   }
 
   /** The bytes that arrived for an announced photo. */

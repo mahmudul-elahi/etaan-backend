@@ -1,4 +1,4 @@
-import type { Category } from '../../generated/prisma/client.js';
+import type { Category, Product } from '../../generated/prisma/client.js';
 import { badChoice } from '../../core/store-api/store-error.js';
 import { audienceOf } from '../catalog/product-facts.js';
 import { sizesOf, type ShopOptions } from '../catalog/shop-options.js';
@@ -17,14 +17,28 @@ export const sizeSetFor = (
     ? (ageGroup?.ageSizeSet ?? category.sizeSet)
     : null;
 
-const known = (list: { code: string }[], code: string | null) =>
-  code === null || list.some((option) => option.code === code);
+/** On offer, or on the product already: a hidden entry stays on what has it. */
+const known = (
+  list: { code: string; hidden: boolean }[],
+  code: string | null,
+  kept: string | null | undefined,
+) =>
+  code === null ||
+  list.some(
+    (option) => option.code === code && (!option.hidden || code === kept),
+  );
+
+type Choices = Pick<Product, 'productType' | 'fit' | 'season' | 'colours'>;
 
 /** Checks every choice against what is on offer. Returns the size set the product gets. */
 export function checkChoices(
-  input: ProductInput,
+  input: Pick<
+    ProductInput,
+    keyof Choices | 'categoryId' | 'ageGroup' | 'sizes'
+  >,
   categories: Category[],
   options: ShopOptions,
+  before?: Choices,
 ): string {
   const at = (path: string) => categories.find((c) => c.path === path);
   const ageGroup = input.ageGroup ? at(input.ageGroup) : undefined;
@@ -38,11 +52,20 @@ export function checkChoices(
     )
       throw badChoice('ageGroup');
   }
-  if (!known(options.productTypes, input.productType))
+  if (!known(options.productTypes, input.productType, before?.productType))
     throw badChoice('productType');
-  if (!known(options.fits, input.fit)) throw badChoice('fit');
-  if (!known(options.seasons, input.season)) throw badChoice('season');
-  if (!input.colours.every((code) => known(options.colours, code)))
+  if (!known(options.fits, input.fit, before?.fit)) throw badChoice('fit');
+  if (!known(options.seasons, input.season, before?.season))
+    throw badChoice('season');
+  if (
+    !input.colours.every((code) =>
+      known(
+        options.colours,
+        code,
+        before?.colours.find((colour) => colour === code),
+      ),
+    )
+  )
     throw badChoice('colours');
   const sizes = sizesOf(options, sizeSet);
   if (!input.sizes.every((size) => sizes.includes(size)))
