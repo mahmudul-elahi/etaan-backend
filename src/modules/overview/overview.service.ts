@@ -5,7 +5,11 @@ import { CatalogStore } from '../catalog/catalog.store.js';
 import type { Catalog } from '../catalog/catalog.types.js';
 import { stockLines } from '../catalog/product-facts.js';
 import { AdminOrdersService } from '../orders/admin-orders.service.js';
-import { OrderStatsService } from '../orders/order-stats.service.js';
+import {
+  OrderStatsService,
+  type Period,
+} from '../orders/order-stats.service.js';
+import { ReportFigures } from '../reports/report-figures.service.js';
 import { AuditService } from '../staff/audit.service.js';
 import { may, type SignedInStaff } from '../staff/staff.guard.js';
 import { overviewPeriod, type OverviewQuery } from './overview-period.js';
@@ -18,6 +22,7 @@ export class OverviewService {
   constructor(
     private readonly catalog: CatalogStore,
     private readonly stats: OrderStatsService,
+    private readonly figures: ReportFigures,
     private readonly orders: AdminOrdersService,
     private readonly audit: AuditService,
   ) {}
@@ -39,10 +44,10 @@ export class OverviewService {
         this.stats.topProducts(period, LIST_SIZE),
         mayRead ? this.orders.newest(LIST_SIZE) : null,
       ]);
-    const [cost, costBefore, returning, returningBefore, bySource, sizes] =
+    const [profit, profitBefore, returning, returningBefore, bySource, sizes] =
       await Promise.all([
-        mayCost ? this.stats.cost(period) : 0,
-        mayCost ? this.stats.cost(before) : 0,
+        mayCost ? this.grossProfit(period, now.sales) : 0,
+        mayCost ? this.grossProfit(before, then.sales) : 0,
         this.stats.returning(period),
         this.stats.returning(before),
         this.stats.bySource(period),
@@ -67,8 +72,8 @@ export class OverviewService {
               {
                 key: 'profit' as const,
                 format: 'money' as const,
-                value: now.sales - cost,
-                previous: then.sales - costBefore,
+                value: profit,
+                previous: profitBefore,
               },
             ]
           : []),
@@ -99,6 +104,15 @@ export class OverviewService {
       lowStock: lowStock(await this.catalog.read()),
       recentActivity: await this.audit.latest(LIST_SIZE),
     };
+  }
+
+  /** As in the reports, but before what couriers charged and other expenses. */
+  private async grossProfit(period: Period, sales: number): Promise<number> {
+    const [cost, { refunds, returnedCost }] = await Promise.all([
+      this.stats.cost(period),
+      this.figures.returns(period),
+    ]);
+    return sales - refunds - cost + returnedCost;
   }
 }
 

@@ -75,7 +75,7 @@ export class ReportsService {
       case 'sales-by-category':
         return this.salesByCategory(period);
       case 'sales-by-product':
-        return this.byProduct(period, false);
+        return this.salesByProduct(period);
       case 'sales-by-variant':
         return this.salesByVariant(period);
       case 'sales-by-district':
@@ -85,7 +85,7 @@ export class ReportsService {
       case 'profit-by-day':
         return this.profitByDay(period);
       case 'profit-by-product':
-        return this.byProduct(period, true);
+        return this.profitByProduct(period);
     }
   }
 
@@ -111,21 +111,37 @@ export class ReportsService {
   }
 
   private async profitByDay(period: Period): Promise<Table> {
-    const [orders, items, fees, expenses] = await Promise.all([
-      this.figures.ordersByDay(period),
-      this.figures.itemsByDay(period),
-      this.figures.feesByDay(period),
-      this.figures.expensesByDay(period),
-    ]);
+    const [orders, items, refunds, returned, fees, expenses] =
+      await Promise.all([
+        this.figures.ordersByDay(period),
+        this.figures.itemsByDay(period),
+        this.figures.profitRefundsByDay(period),
+        this.figures.returnedCost(period),
+        this.figures.feesByDay(period),
+        this.figures.expensesByDay(period),
+      ]);
     const sold = byDay(orders);
     const pieces = byDay(items);
+    const sent = byDay(refunds);
+    const back = totalsBy(returned, ({ day }) => day);
     const charged = byDay(fees);
     const spent = byDay(expenses);
     return {
-      figures: ['orders', 'sales', 'cost', 'fees', 'expenses', 'profit'],
+      figures: [
+        'orders',
+        'sales',
+        'refunds',
+        'cost',
+        'returnedCost',
+        'fees',
+        'expenses',
+        'profit',
+      ],
       rows: daysOf(period).map((day) => {
         const sales = sold.get(day)?.sales ?? 0;
+        const paidBack = sent.get(day)?.refunds ?? 0;
         const cost = pieces.get(day)?.cost ?? 0;
+        const returnedCost = back.get(day) ?? 0;
         const courierFees = charged.get(day)?.fees ?? 0;
         const other = spent.get(day)?.expenses ?? 0;
         return {
@@ -133,10 +149,12 @@ export class ReportsService {
           label: day,
           orders: sold.get(day)?.orders ?? 0,
           sales,
+          refunds: paidBack,
           cost,
+          returnedCost,
           fees: courierFees,
           expenses: other,
-          profit: sales - cost - courierFees - other,
+          profit: sales - paidBack - cost + returnedCost - courierFees - other,
         };
       }),
     };
@@ -166,32 +184,71 @@ export class ReportsService {
     };
   }
 
-  private async byProduct(period: Period, withCost: boolean): Promise<Table> {
+  private async salesByProduct(period: Period): Promise<Table> {
     const [lines, delivery] = await Promise.all([
       this.figures.soldLines(period),
       this.figures.deliveryFees(period),
     ]);
-    const groups = grouped(lines, (line) => line.productId);
-    const rows = [...groups].map(([key, group]) => {
-      const sold = { key, label: group[0]?.name ?? key, ...soldOf(group) };
-      if (!withCost) return sold;
-      const known = group.flatMap(({ cost }) => cost ?? []);
-      const cost =
-        known.length > 0 ? known.reduce((sum, each) => sum + each, 0) : null;
-      return { ...sold, cost, profit: sold.sales - (cost ?? 0) };
+    const groups = grouped(lines, ({ productId }) => productId);
+    return {
+      figures: ['items', 'sales'],
+      rows: bestFirst([
+        ...[...groups].map(([key, group]) => ({
+          key,
+          label: group[0]?.name ?? key,
+          ...soldOf(group),
+        })),
+        ...deliveryRow(delivery),
+      ]),
+    };
+  }
+
+  /** Also products that sold nothing in these days, but came back in them. */
+  private async profitByProduct(period: Period): Promise<Table> {
+    const [lines, delivery, refunded, returned] = await Promise.all([
+      this.figures.soldLines(period),
+      this.figures.deliveryFees(period),
+      this.figures.profitRefundsByProduct(period),
+      this.figures.returnedCost(period),
+    ]);
+    const groups = grouped(lines, ({ productId }) => productId);
+    const sent = totalsBy(refunded, ({ productId }) => productId);
+    const back = totalsBy(returned, ({ productId }) => productId);
+    const names = new Map(
+      [...returned, ...refunded, ...lines].map(({ productId, name }) => [
+        productId,
+        name,
+      ]),
+    );
+    const rows = [...names].map(([key, label]) => {
+      const group = groups.get(key) ?? [];
+      const sold = soldOf(group);
+      const cost = costOf(group);
+      const refunds = sent.get(key) ?? 0;
+      const returnedCost = back.get(key) ?? 0;
+      return {
+        key,
+        label,
+        ...sold,
+        refunds,
+        cost,
+        returnedCost,
+        profit: sold.sales - refunds - (cost ?? 0) + returnedCost,
+      };
     });
-    return withCost
-      ? {
-          figures: ['items', 'sales', 'cost', 'profit'],
-          rows: bestFirst(
-            [...rows, ...deliveryRow(delivery, { cost: 0, profit: delivery })],
-            'profit',
-          ),
-        }
-      : {
-          figures: ['items', 'sales'],
-          rows: bestFirst([...rows, ...deliveryRow(delivery)]),
-        };
+    const ofDelivery = {
+      refunds: 0,
+      cost: 0,
+      returnedCost: 0,
+      profit: delivery,
+    };
+    return {
+      figures: ['items', 'sales', 'refunds', 'cost', 'returnedCost', 'profit'],
+      rows: bestFirst(
+        [...rows, ...deliveryRow(delivery, ofDelivery)],
+        'profit',
+      ),
+    };
   }
 
   private async salesByVariant(period: Period): Promise<Table> {
@@ -266,6 +323,24 @@ function grouped(lines: SoldLine[], keyOf: (line: SoldLine) => string) {
     groups.set(key, [...(groups.get(key) ?? []), line]);
   }
   return groups;
+}
+
+/** The sum of the amounts of each key. */
+function totalsBy<T extends { amount: number }>(
+  rows: T[],
+  keyOf: (row: T) => string,
+) {
+  const totals = new Map<string, number>();
+  for (const row of rows)
+    totals.set(keyOf(row), (totals.get(keyOf(row)) ?? 0) + row.amount);
+  return totals;
+}
+
+/** Null when the shop doesn't know what any of them cost. */
+function costOf(lines: SoldLine[]): number | null {
+  const known = lines.flatMap(({ cost }) => cost ?? []);
+  if (lines.length > 0 && known.length === 0) return null;
+  return known.reduce((sum, each) => sum + each, 0);
 }
 
 const soldOf = (lines: SoldLine[]) => ({

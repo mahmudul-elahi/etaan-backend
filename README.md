@@ -122,6 +122,7 @@ npm run staff -- list
 ### The staff console
 
 - **Money** is only written down; no call moves any. A payment is never changed: a mistake gets a second one the other way. `Order.paid` and `Order.money` always come from `recordPayment` (`billing/payments.ts`).
+- **Profit** (both profit reports and the overview) is sales − refunds − cost + the cost of returned items that are on the shelf again; the report by day also takes off courier fees and expenses. Orders count on the day they were placed, a refund on the day it was sent, a returned item on the day it was received. Refunds of cancelled or refused orders are left out, because those orders are not in the sales (`reports/report-figures.service.ts`).
 - **Stock** changes only through `moveStock` (`stock/stock-moves.ts`), which writes the stock history with it.
 - **Invoices** are numbered without gaps when an order is confirmed, with the VAT number and rate of that day (settings, `invoice`).
 - **The bin** keeps deleted things for 30 days. Orders, payments, invoices, payouts, stock history and the audit log can't be deleted.

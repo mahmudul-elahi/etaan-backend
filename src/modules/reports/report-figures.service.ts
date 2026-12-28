@@ -8,6 +8,7 @@ import {
   utc,
   type Period,
 } from '../orders/order-stats.service.js';
+import { paidForItems, splitRefund } from '../returns/return-rules.js';
 
 /** The Bangladesh day of a UTC column. */
 const dayOf = (column: Prisma.Sql) =>
@@ -36,7 +37,17 @@ export interface SoldLine {
   cost: number | null;
 }
 
-/** The numbers reports are made of. Orders count on the day they were placed. */
+/** An amount of one product: refunds sent for it, or what its returned pieces had cost. */
+export interface ProductAmount {
+  productId: string;
+  name: string;
+  amount: number;
+}
+
+/**
+ * The numbers reports are made of. Orders count on the day they were placed, a refund on the day it
+ * was sent and a returned item on the day it was received: so a return never changes older days.
+ */
 @Injectable()
 export class ReportFigures {
   constructor(private readonly prisma: PrismaService) {}
@@ -71,6 +82,93 @@ export class ReportFigures {
       SELECT ${dayOf(at)} AS "day", SUM(p."amount")::float8 AS "refunds"
       FROM "Payment" p
       WHERE p."returnId" IS NOT NULL AND ${during(at, period)} GROUP BY 1`;
+  }
+
+  /**
+   * The refunds that make the profit smaller: those of orders that are in the sales. An advance that
+   * was paid back for a cancelled or refused order isn't, because that order isn't in them either.
+   */
+  profitRefundsByDay(period: Period) {
+    const at = Prisma.sql`p."at"`;
+    return this.prisma.$queryRaw<{ day: string; refunds: number }[]>`
+      SELECT ${dayOf(at)} AS "day", SUM(p."amount")::float8 AS "refunds"
+      FROM "Payment" p JOIN "Order" o ON o."id" = p."orderId"
+      WHERE p."returnId" IS NOT NULL AND ${during(at, period)} AND ${IS_SALE}
+      GROUP BY 1`;
+  }
+
+  /** The same refunds, by the products they were for. */
+  async profitRefundsByProduct({ from, to }: Period): Promise<ProductAmount[]> {
+    const refunds = await this.prisma.payment.findMany({
+      where: {
+        returnId: { not: null },
+        at: { gte: startOfDhakaDay(from), lt: startOfDhakaDay(addDays(to, 1)) },
+        order: { money: { not: 'nothing_due' } },
+      },
+      select: { amount: true, returnId: true },
+    });
+    const cases = await this.prisma.returnCase.findMany({
+      where: { id: { in: refunds.flatMap(({ returnId }) => returnId ?? []) } },
+      select: {
+        id: true,
+        lines: {
+          orderBy: { position: 'asc' },
+          select: {
+            orderLineId: true,
+            qty: true,
+            orderLine: { select: { productId: true, name: true } },
+          },
+        },
+        order: {
+          select: {
+            lines: true,
+            discount: true,
+            discountInfo: { select: { excludeSaleItems: true } },
+          },
+        },
+      },
+    });
+    const caseOf = new Map(cases.map((entry) => [entry.id, entry]));
+    return refunds.flatMap(({ amount, returnId }) => {
+      const entry = caseOf.get(returnId ?? '');
+      if (!entry) return [];
+      const parts = splitRefund(amount, paidForItems(entry.order, entry.lines));
+      return entry.lines.map(({ orderLine }, index) => ({
+        ...orderLine,
+        amount: parts[index] ?? 0,
+      }));
+    });
+  }
+
+  /**
+   * What the returned items that are on the shelf again had cost: the cost on their order line, on
+   * the day they were received. The stock history says which they are and when that was.
+   */
+  returnedCost(period: Period) {
+    const at = Prisma.sql`s."at"`;
+    return this.prisma.$queryRaw<(ProductAmount & { day: string })[]>`
+      SELECT ${dayOf(at)} AS "day", l."productId", MAX(l."name") AS "name",
+             COALESCE(SUM(l."cost"::float8 * r."qty"), 0)::float8 AS "amount"
+      FROM "StockChange" s
+        JOIN "ReturnCase" c ON c."number" = s."note" AND c."orderId" = s."orderId"
+        JOIN "ReturnLine" r ON r."returnId" = c."id" AND r."restocked"
+        JOIN "OrderLine" l ON l."id" = r."orderLineId" AND l."productId" = s."productId"
+          AND l."colour" = s."colour" AND l."size" = s."size"
+        JOIN "Order" o ON o."id" = c."orderId"
+      WHERE s."reason" = 'return' AND ${during(at, period)} AND ${IS_SALE}
+      GROUP BY 1, 2`;
+  }
+
+  /** What returns take off the profit of these days and give back to it. */
+  async returns(period: Period) {
+    const [refunds, items] = await Promise.all([
+      this.profitRefundsByDay(period),
+      this.returnedCost(period),
+    ]);
+    return {
+      refunds: refunds.reduce((sum, row) => sum + row.refunds, 0),
+      returnedCost: items.reduce((sum, { amount }) => sum + amount, 0),
+    };
   }
 
   expensesByDay({ from, to }: Period) {

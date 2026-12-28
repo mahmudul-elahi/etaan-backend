@@ -1,5 +1,7 @@
 import {
+  paidForItems,
   refundableOf,
+  splitRefund,
   type OrderForReturn,
 } from '@src/modules/returns/return-rules.js';
 
@@ -89,5 +91,37 @@ describe('refundableOf', () => {
     expect(refundableOf(cancelled, entry([], { refundStatus: 'paid' }))).toBe(
       0,
     );
+  });
+});
+
+describe('splitRefund', () => {
+  it('goes by what was paid, and the last item takes the rounding', () => {
+    // 100 × 999/1499 = 66.64…
+    expect(splitRefund(10_000, [99_900, 50_000])).toEqual([6_600, 3_400]);
+    expect(splitRefund(10_000, [1, 1, 1])).toEqual([3_300, 3_300, 3_400]);
+  });
+
+  it('leaves out items no refund is for, also when they are last', () => {
+    const sold = order({
+      lines: [
+        line('a', 60_000, 1),
+        line('b', 40_000, 1),
+        line('sale', 90_000, 1, true),
+      ],
+      discount: 10_000,
+      discountInfo: { excludeSaleItems: true },
+    });
+    const items = ['a', 'b', 'sale'].map((orderLineId) => ({
+      orderLineId,
+      qty: 1,
+    }));
+    const paid = paidForItems(sold, items);
+    expect(paid).toEqual([54_000, 36_000, 0]);
+    expect(splitRefund(77_700, paid)).toEqual([46_600, 31_100, 0]);
+  });
+
+  it('always adds up to the refund', () => {
+    expect(splitRefund(50_000, [0, 0])).toEqual([0, 50_000]);
+    expect(splitRefund(50_000, [])).toEqual([]);
   });
 });
