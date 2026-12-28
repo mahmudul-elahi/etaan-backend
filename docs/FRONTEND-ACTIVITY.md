@@ -2,9 +2,10 @@
 
 **For:** the frontend developer. **From:** the Etaan backend. **Date:** 28 December 2026.
 
-Checked with website `b59ca89` against the new backend, with all parts on. We opened about 200 pages, ran your shop and staff
+Your version `b59ca89` and the new backend (`e5d2783`) are live since 28 December 2026, 20:23, with
+`ADMIN_MODULES=all,promoTools,brand,stockTools`. We checked them together before that. We opened about 200 pages, ran your shop and staff
 tests, and tried the new parts by hand. **Everything matches except the Activity page (`/admin/activity`).** Nothing there
-is broken, but staff can misread it. All four points are on your side, and none of them blocks going live.
+is broken, but staff can misread it. All four points are on your side, and none of them is urgent.
 
 ## 1. The "Kind" filter leaves out eleven kinds
 
@@ -82,7 +83,8 @@ one; the others can stay as they are.
 
 ## What we changed on our side
 
-The values themselves were hard to read too. That was our mistake. It is fixed, also for old entries, and goes live with our next update. **You don't have
+The values themselves were hard to read too. That was our mistake. It is fixed, also for old entries, and live since
+28 December 2026. **You don't have
 to change anything for it**, the shape is the same:
 
 | Value                        | Before                     | Now                     |
