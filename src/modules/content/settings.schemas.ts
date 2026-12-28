@@ -5,6 +5,7 @@ import {
   someAmount,
   version,
 } from '../../core/store-api/fields.js';
+import { pictureSchema } from './pictures.js';
 
 // What staff can set of the shop: PATCH /admin/settings/{store,delivery,invoice}.
 
@@ -30,6 +31,9 @@ export const storeSettingsSchema = z.object({
     youtube: link,
     tiktok: link,
   }),
+  // Null: the shop shows its own. Left out: it stays as it is.
+  logo: pictureSchema.nullable().optional(),
+  icon: pictureSchema.nullable().optional(),
   version,
 });
 

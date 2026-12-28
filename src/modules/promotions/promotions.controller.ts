@@ -20,6 +20,7 @@ import {
 import { DiscountsService } from './discounts.service.js';
 import { FlashSalesService } from './flash-sales.service.js';
 import {
+  categoryProductsSchema,
   discountCreateSchema,
   discountListSchema,
   discountUpdateSchema,
@@ -88,6 +89,16 @@ export class PromotionsController {
     @CurrentStaff() staff: SignedInStaff,
   ) {
     await this.discounts.remove(id, staff);
+  }
+
+  @Get('promotions/category-products')
+  @StaffCan('promotions.view')
+  @ApiOperation({ summary: 'The products of a category, for a flash sale' })
+  categoryProducts(
+    @Query(new StoreInput(categoryProductsSchema))
+    { categoryId }: { categoryId: string },
+  ) {
+    return this.flashSales.categoryProducts(categoryId);
   }
 
   @Get('flash-sales')

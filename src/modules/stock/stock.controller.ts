@@ -14,6 +14,7 @@ import {
   purchaseCreateSchema,
   purchaseListSchema,
   purchaseUpdateSchema,
+  stockAdjustSchema,
   stockCountSchema,
   stockHistorySchema,
   stockListSchema,
@@ -23,6 +24,7 @@ import {
   type PurchaseCreate,
   type PurchaseList,
   type PurchaseUpdate,
+  type StockAdjust,
   type StockCount,
   type StockHistory,
   type StockList,
@@ -65,6 +67,18 @@ export class StockController {
     @CurrentStaff() staff: SignedInStaff,
   ) {
     return this.stock.count(body, staff);
+  }
+
+  @Post('stock/adjust')
+  @HttpCode(200)
+  @StaffCan('inventory.edit')
+  @Repeatable()
+  @ApiOperation({ summary: 'Pieces that were damaged, lost, found or given' })
+  adjust(
+    @Body(new StoreInput(stockAdjustSchema)) body: StockAdjust,
+    @CurrentStaff() staff: SignedInStaff,
+  ) {
+    return this.stock.adjust(body, staff);
   }
 
   @Get('suppliers')

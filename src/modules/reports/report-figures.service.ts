@@ -31,7 +31,7 @@ export interface SoldLine {
   name: string;
   colourName: string;
   items: number;
-  /** After the order's discount, shared over its items by price. */
+  /** After the order's discount, shared by price over the items it was for. */
   sales: number;
   /** Null: the shop doesn't know what any of them cost. */
   cost: number | null;
@@ -198,10 +198,14 @@ export class ReportFigures {
              (array_agg(l."name" ORDER BY o."placedAt" DESC))[1] AS "name",
              (array_agg(l."colourName" ORDER BY o."placedAt" DESC))[1] AS "colourName",
              SUM(l."qty")::int AS "items",
-             SUM(l."unitPrice"::float8 * l."qty"
-               * (1 - o."discount"::float8 / GREATEST(o."subtotal", 1)))::float8 AS "sales",
+             SUM(l."unitPrice"::float8 * l."qty" * (1 - CASE WHEN l."discounted" IS FALSE THEN 0
+               ELSE o."discount"::float8 / GREATEST(d."price", 1) END))::float8 AS "sales",
              SUM(l."cost"::float8 * l."qty")::float8 AS "cost"
       FROM "OrderLine" l JOIN "Order" o ON o."id" = l."orderId"
+        CROSS JOIN LATERAL (
+          SELECT COALESCE(SUM(a."unitPrice"::float8 * a."qty") FILTER (WHERE a."discounted"),
+                   o."subtotal") AS "price"
+          FROM "OrderLine" a WHERE a."orderId" = o."id") d
       WHERE ${placedIn(period)} AND ${IS_SALE}
       GROUP BY l."productId", l."colour", l."size"`;
   }

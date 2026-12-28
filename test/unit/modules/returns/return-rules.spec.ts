@@ -63,6 +63,21 @@ describe('refundableOf', () => {
     expect(refundableOf(sold, entry([['sale', 1]]))).toBe(0);
   });
 
+  it('goes by what the code was for when they ordered', () => {
+    const sold = order({
+      lines: [
+        { ...line('shirt', 100_000, 1), discounted: true },
+        { ...line('polo', 50_000, 1), discounted: false },
+      ],
+      discount: 30_000,
+      // Changed since: it says nothing about this order.
+      discountInfo: { excludeSaleItems: true },
+      total: 128_000,
+    });
+    expect(refundableOf(sold, entry([['shirt', 1]]))).toBe(70_000);
+    expect(refundableOf(sold, entry([['polo', 1]]))).toBe(50_000);
+  });
+
   it('never pays more than the total with all refunds together', () => {
     const sold = order({
       lines: [line('a', 100_000, 2)],

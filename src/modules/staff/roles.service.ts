@@ -108,8 +108,11 @@ export class RolesService {
   }
 
   /** The names of these own roles, by id. */
-  async namesOf(roles: string[]): Promise<Map<string, string>> {
-    const own = await this.prisma.customRole.findMany({
+  async namesOf(
+    roles: string[],
+    db: Tx = this.prisma,
+  ): Promise<Map<string, string>> {
+    const own = await db.customRole.findMany({
       where: { id: { in: roles.filter((role) => !isBuiltIn(role)) } },
       select: { id: true, name: true },
     });

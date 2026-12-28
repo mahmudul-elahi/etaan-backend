@@ -1,5 +1,9 @@
 import type { Category } from '../../generated/prisma/client.js';
-import type { Catalog, PricedProduct } from './catalog.types.js';
+import type {
+  Catalog,
+  CatalogProduct,
+  PricedProduct,
+} from './catalog.types.js';
 import {
   audienceOf,
   categoriesOf,
@@ -68,6 +72,26 @@ export function breadcrumbsOf(tree: Tree, category: Category) {
   }
   return chain;
 }
+
+/** Every category a product is in: its own and those above them, up to the audience. */
+export function pathsOf(
+  { categoryByPath }: Pick<Tree, 'categoryByPath'>,
+  product: Pick<CatalogProduct, 'categoryPath' | 'ageGroupPath'>,
+): string[] {
+  const paths = new Set<string>();
+  for (const own of categoriesOf(product))
+    for (
+      let path: string | null | undefined = own;
+      path && !paths.has(path);
+      path = categoryByPath.get(path)?.parentPath
+    )
+      paths.add(path);
+  return [...paths];
+}
+
+/** A category staff can choose products by. What is in a collection changes by itself. */
+export const isChoice = (category: Category | undefined) =>
+  category !== undefined && category.kind !== 'collection';
 
 /** The products a category page shows, priced for `now`, in catalogue order. */
 export function productsIn(

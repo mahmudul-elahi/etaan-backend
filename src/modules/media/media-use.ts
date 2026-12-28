@@ -1,9 +1,10 @@
 import type { Prisma } from '../../generated/prisma/client.js';
 import { toFileId } from './media-id.js';
 
-/** What shows a picture: a product, a category, an order or a piece of content. */
+/** What shows a picture: a product, a promotion, a piece of content… */
 interface Owner {
-  entityType: 'product' | 'category' | 'content' | 'order';
+  entityType:
+    'product' | 'category' | 'content' | 'order' | 'discount' | 'flashSale';
   entityId: string;
   field: string;
 }

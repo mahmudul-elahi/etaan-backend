@@ -1,20 +1,10 @@
 import type { Catalog } from '../catalog/catalog.types.js';
 import { categoryTile } from '../catalog/category-tree.js';
-import { mediaIdOf, photoUrl } from '../catalog/product-facts.js';
 import type { Section } from './content.schemas.js';
+import { shownPicture, type Picture } from './pictures.js';
 
-type Banner = Extract<Section, { type: 'heroBanner' | 'promoBanner' }>;
-export type Picture = Banner['desktopImage'];
 type TileGrid = Extract<Section, { type: 'tileGrid' }>;
 export type StoredTile = NonNullable<TileGrid['tiles']>[number];
-
-/** Uploads are kept by their id: where they are served from can change. */
-export const shownPicture = <P extends { src: string }>(picture: P): P => {
-  const mediaId = mediaIdOf(picture.src);
-  return mediaId
-    ? { ...picture, src: photoUrl({ mediaId, src: null }) }
-    : picture;
-};
 
 const tilesOf = ({ tiles, categories = [] }: TileGrid): StoredTile[] =>
   tiles ?? categories.map((category) => ({ category }));

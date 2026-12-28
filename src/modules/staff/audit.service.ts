@@ -6,6 +6,7 @@ import type {
   Staff,
 } from '../../generated/prisma/client.js';
 import type { AuditAction } from '../../generated/prisma/enums.js';
+import { readable } from './audit-text.js';
 import type { AuditQuery } from './staff.schemas.js';
 
 /** Who did it, and from where. */
@@ -35,9 +36,13 @@ const MAX_CHANGES = 50;
 type Shown = string | number | boolean | string[] | null;
 const asText = (value: Shown): string | null => {
   if (value === null) return null;
-  const text = Array.isArray(value) ? value.join(', ') : String(value);
-  return text.slice(0, 200);
+  return Array.isArray(value) ? value.join(', ') : String(value);
 };
+const MAX_TEXT = 200;
+const cut = (text: string | null) =>
+  text !== null && text.length > MAX_TEXT
+    ? `${text.slice(0, MAX_TEXT - 1)}…`
+    : text;
 
 /** The fields that differ between two versions of something. */
 export function changedFields<K extends string>(
@@ -51,7 +56,12 @@ export function changedFields<K extends string>(
       before: asText(before[field]),
       after: asText(after[field]),
     }))
-    .filter((change) => change.before !== change.after);
+    .filter((change) => change.before !== change.after)
+    .map(({ field, before: was, after: is }) => ({
+      field,
+      before: cut(was),
+      after: cut(is),
+    }));
 }
 
 const toResponse = (entry: AuditEntry) => ({
@@ -69,7 +79,13 @@ const toResponse = (entry: AuditEntry) => ({
     id: entry.entityId,
     label: entry.entityLabel,
   },
-  changes: entry.changes,
+  changes: (entry.changes as unknown as AuditChange[]).map(
+    ({ field, before, after }) => ({
+      field,
+      before: readable(field, before),
+      after: readable(field, after),
+    }),
+  ),
   ip: entry.ip,
   userAgent: entry.userAgent,
 });

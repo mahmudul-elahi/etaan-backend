@@ -128,7 +128,7 @@ model Order {
 
 model OrderLine {
   /// Permanent: returns point at it.
-  id         String  @unique @default(uuid())
+  id         String   @unique @default(uuid())
   orderId    String
   position   Int
   productId  String
@@ -140,7 +140,10 @@ model OrderLine {
   qty        Int
   unitPrice  Int
   /// Bought at a reduced price: exchange only.
-  onSale     Boolean @default(false)
+  onSale     Boolean  @default(false)
+  /// Whether the order's discount code was for it. Null: no code, or an order from before this
+  /// was kept.
+  discounted Boolean?
   /// What a piece cost the shop that day; null: not known.
   cost       Int?
   /// The photo, as in ProductPhoto.

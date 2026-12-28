@@ -19,7 +19,18 @@ type Tx = Prisma.TransactionClient;
 export function snapshotOf(
   catalog: Catalog,
   sku: CatalogSku,
-  { qty, price, onSale }: { qty: number; price: number; onSale: boolean },
+  {
+    qty,
+    price,
+    onSale,
+    discounted = null,
+  }: {
+    qty: number;
+    price: number;
+    onSale: boolean;
+    /** Whether the order's code is for it; null: the order has no code. */
+    discounted?: boolean | null;
+  },
 ) {
   const { product, colour, size } = sku;
   const { mediaId, src, alt, width, height } = photoOf(sku);
@@ -32,6 +43,7 @@ export function snapshotOf(
     qty,
     unitPrice: price,
     onSale,
+    discounted,
     cost: product.cost,
     mediaId,
     src,

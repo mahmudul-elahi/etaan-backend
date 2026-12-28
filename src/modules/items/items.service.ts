@@ -172,10 +172,12 @@ export class ItemsService {
         },
       });
     let copy: Binnable | null = null;
+    let wasOn = false;
     switch (action) {
       case 'on':
       case 'off':
         kind.assertSwitchable?.(row);
+        wasOn = isAlready(row, kind.activeAs!(true));
         await change(kind.activeAs!(action === 'on'));
         break;
       case 'copy':
@@ -201,7 +203,7 @@ export class ItemsService {
         changes: [
           {
             field: 'active',
-            before: null,
+            before: wasOn ? 'yes' : 'no',
             after: action === 'on' ? 'yes' : 'no',
           },
         ],
@@ -235,6 +237,13 @@ const can = (kind: ItemKind, action: ItemAction): boolean => {
   if (action === 'copy') return kind.copy !== undefined;
   if (action === 'on' || action === 'off') return kind.activeAs !== undefined;
   return true;
+};
+
+const isAlready = (row: Binnable, state: object): boolean => {
+  const now = new Map<string, unknown>(Object.entries(row));
+  return Object.entries(state).every(
+    ([field, value]) => now.get(field) === value,
+  );
 };
 
 /** By the id callers use; from the bin by its own id as well, the newest first. */

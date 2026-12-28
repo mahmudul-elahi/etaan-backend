@@ -131,6 +131,9 @@ export const settingSchemas = {
       youtube: z.string(),
       tiktok: z.string(),
     }),
+    logo: image.nullable().default(null),
+    /** Of the browser's tab: PNG, square. */
+    icon: image.nullable().default(null),
   }),
   invoice: z.object({
     /** The shop's VAT number: 13 digits, or empty. */

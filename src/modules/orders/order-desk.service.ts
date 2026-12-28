@@ -15,15 +15,18 @@ import type {
 } from '../../generated/prisma/client.js';
 import { vatIn } from '../billing/invoices.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
+import type { Catalog } from '../catalog/catalog.types.js';
+import { pathsOf } from '../catalog/category-tree.js';
 import { money } from '../catalog/product-facts.js';
 import type { Settings } from '../content/content.schemas.js';
 import { ShopSettingsService } from '../content/shop-settings.service.js';
 import { isBlocked, refusedParcels } from '../customers/customer-records.js';
 import {
   codeAmount,
+  isDiscounted,
+  scopeRows,
   subtotalOf,
   wholeTaka,
-  type PricedLine,
 } from '../promotions/discount-rules.js';
 import { AuditService, changedFields } from '../staff/audit.service.js';
 import { RolesService } from '../staff/roles.service.js';
@@ -45,6 +48,7 @@ import {
   assertFlashLimits,
   deskLines,
   snapshotOf,
+  type DeskLine,
 } from './order-lines.js';
 import { OrderMessagesService } from './order-messages.service.js';
 import { moneyOf } from './order-money.js';
@@ -108,6 +112,7 @@ export class OrderDeskService {
     );
     const { subtotal, off } = await this.discounted(
       this.prisma,
+      catalog,
       lines,
       discount,
       order,
@@ -170,6 +175,7 @@ export class OrderDeskService {
       assertAvailable(lines);
       const { subtotal, off } = await this.discounted(
         tx,
+        catalog,
         lines,
         discount,
         null,
@@ -242,8 +248,9 @@ export class OrderDeskService {
       const order = await loadOrder(tx, id);
       const lines = await deskLines(tx, catalog, input.lines, order.lines, now);
       assertAvailable(lines);
-      const { subtotal, off } = await this.discounted(
+      const { subtotal, off, discounted } = await this.discounted(
         tx,
+        catalog,
         lines,
         discount,
         order,
@@ -266,15 +273,16 @@ export class OrderDeskService {
         throw refused('TOO_MUCH', 'More than this is paid already.');
       assertCodLimit(amounts.total - order.paid, checkout);
 
-      const rows = lines.map(({ sku, was, qty, ...line }, position) =>
-        was
-          ? { ...was, position, qty }
+      const rows = lines.map(({ sku, was, qty, ...line }, position) => {
+        const isFor = discounted?.[position] ?? null;
+        return was
+          ? { ...was, position, qty, discounted: isFor }
           : {
               orderId: id,
               position,
-              ...snapshotOf(catalog, sku!, { ...line, qty }),
-            },
-      );
+              ...snapshotOf(catalog, sku!, { ...line, qty, discounted: isFor }),
+            };
+      });
       await tx.orderLine.deleteMany({ where: { orderId: id } });
       await tx.orderLine.createMany({ data: rows });
       await recordPhotos(
@@ -455,11 +463,13 @@ export class OrderDeskService {
 
   /**
    * What comes off: what staff give, or else the code the customer used in the shop, worked out
-   * again for these items.
+   * again for these items. `discounted` says which of them that code is for: what was on the order
+   * keeps what it had, whatever staff made of the code since.
    */
   private async discounted(
     tx: Tx,
-    lines: PricedLine[],
+    catalog: Catalog,
+    lines: DeskLine[],
     given: GivenDiscount | null,
     order: Order | null,
   ) {
@@ -467,6 +477,7 @@ export class OrderDeskService {
     if (given)
       return {
         subtotal,
+        discounted: null,
         off: {
           id: undefined,
           code: '',
@@ -477,18 +488,34 @@ export class OrderDeskService {
           freeDelivery: false,
         },
       };
-    if (!order?.discountCode) return { subtotal, off: null };
+    if (!order?.discountCode) return { subtotal, discounted: null, off: null };
     const { discountId, discountCode: code } = order;
     const rules = discountId
-      ? await tx.discount.findUnique({ where: { id: discountId } })
+      ? await tx.discount.findUnique({
+          where: { id: discountId },
+          include: scopeRows,
+        })
       : null;
+    const discounted = lines.map(
+      ({ was, sku, ...line }) =>
+        was?.discounted ??
+        (rules &&
+          isDiscounted(rules, {
+            ...line,
+            categories: sku ? pathsOf(catalog, sku.product) : [],
+          })),
+    );
     return {
       subtotal,
+      discounted,
       off: {
         id: rules?.id,
         code,
         discount: rules
-          ? codeAmount(rules, lines)
+          ? codeAmount(
+              rules,
+              lines.filter((_line, index) => discounted[index]),
+            )
           : Math.min(order.discount, subtotal),
         freeDelivery: rules
           ? rules.kind === 'free_delivery'

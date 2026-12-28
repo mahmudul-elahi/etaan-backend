@@ -12,6 +12,7 @@ import type { PaymentMethod } from '../../generated/prisma/enums.js';
 import { CartService } from '../cart/cart.service.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
 import type { Catalog } from '../catalog/catalog.types.js';
+import { pathsOf } from '../catalog/category-tree.js';
 import { priceAt } from '../catalog/product-facts.js';
 import { findSku, keyOf, type SkuKey } from '../catalog/sku.js';
 import { ShopSettingsService } from '../content/shop-settings.service.js';
@@ -24,6 +25,7 @@ import { amountsFor } from '../orders/order-pricing.js';
 import { OrdersService } from '../orders/orders.service.js';
 import {
   checkCode,
+  isDiscounted,
   subtotalOf,
   type PricedLine,
 } from '../promotions/discount-rules.js';
@@ -264,7 +266,10 @@ export class CheckoutService {
         address,
         paymentMethod,
         delivery: deliveryTo(rules.delivery, address.districtCode),
-        lines,
+        lines: lines.map((line, i) => ({
+          ...line,
+          discounted: priced.discounted[i],
+        })),
         amounts,
         discount: code === null ? null : { id: codeId, code },
       });
@@ -348,7 +353,7 @@ export class CheckoutService {
   /** Items at these prices → code. A code that doesn't work now takes nothing off. */
   private async price(
     { tx, catalog, now }: Step,
-    lines: (SkuKey & Omit<PricedLine, 'onSale'>)[],
+    lines: (SkuKey & Omit<PricedLine, 'onSale' | 'categories'>)[],
     address: Address | null,
     code: string | null,
   ) {
@@ -359,6 +364,7 @@ export class CheckoutService {
         onSale:
           sku !== undefined &&
           priceAt(catalog, sku.product, now).currentCompareAt !== null,
+        categories: sku ? pathsOf(catalog, sku.product) : [],
       };
     });
     const found = code
@@ -374,6 +380,10 @@ export class CheckoutService {
       codeId: used?.discount.id,
       discount: used?.amount ?? 0,
       freeDelivery: used?.discount.kind === 'free_delivery',
+      /** Of each line: whether the code is for it. */
+      discounted: priced.map((line) =>
+        used ? isDiscounted(used.discount, line) : null,
+      ),
     };
   }
 

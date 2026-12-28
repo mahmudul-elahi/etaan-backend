@@ -2,10 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { oneAtATime } from '../../core/database/one-at-a-time.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import {
+  badChoice,
   unavailable,
   versionConflict,
 } from '../../core/store-api/store-error.js';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { PHOTO_TYPES } from '../catalog/product-facts.js';
+import { recordMediaUse } from '../media/media-use.js';
 import {
   AuditService,
   changedFields,
@@ -16,6 +19,7 @@ import {
   type SettingKey,
   type Settings,
 } from './content.schemas.js';
+import { mediaIdsOf, uploadsBehind, type Picture } from './pictures.js';
 import type {
   DeliverySettings,
   InvoiceSettings,
@@ -33,6 +37,8 @@ const EMPTY = {
     address: '',
     openingHours: '',
     social: { facebook: '', instagram: '', youtube: '', tiktok: '' },
+    logo: null,
+    icon: null,
   },
   invoice: { bin: '', vatPercent: null },
   home: [],
@@ -72,11 +78,34 @@ export class AdminSettingsService {
     return (await readSetting(this.prisma, 'store')).value;
   }
 
-  async saveStore({ version, ...store }: StoreSettings, actor: Actor) {
-    await this.save('store', version, store, actor, (value) => {
-      const { social, ...rest } = value;
-      return { ...rest, ...social };
-    });
+  async saveStore(
+    { version, logo, icon, ...store }: StoreSettings,
+    actor: Actor,
+  ) {
+    await this.save(
+      'store',
+      version,
+      async (tx, before) => {
+        const after = {
+          ...store,
+          logo: logo === undefined ? before.logo : await logoOf(tx, logo),
+          icon: icon === undefined ? before.icon : await iconOf(tx, icon),
+        };
+        await recordMediaUse(
+          tx,
+          { entityType: 'content', entityId: 'store', field: 'brand' },
+          mediaIdsOf([after.logo, after.icon].filter((each) => each !== null)),
+        );
+        return after;
+      },
+      actor,
+      ({ social, logo: shownLogo, icon: shownIcon, ...rest }) => ({
+        ...rest,
+        ...social,
+        logo: shownLogo?.src ?? null,
+        icon: shownIcon?.src ?? null,
+      }),
+    );
     return this.all();
   }
 
@@ -119,14 +148,20 @@ export class AdminSettingsService {
 
   /** Invoices that exist keep the number and the rate they were made with. */
   async saveInvoice({ version, ...invoice }: InvoiceSettings, actor: Actor) {
-    await this.save('invoice', version, invoice, actor, (value) => value);
+    await this.save(
+      'invoice',
+      version,
+      () => Promise.resolve(invoice),
+      actor,
+      (value) => value,
+    );
     return this.all();
   }
 
   private async save<K extends 'store' | 'invoice'>(
     key: K,
     version: number,
-    value: Settings[K],
+    change: (tx: Tx, before: Settings[K]) => Promise<Settings[K]>,
     actor: Actor,
     shown: (value: Settings[K]) => Texts,
   ) {
@@ -134,6 +169,7 @@ export class AdminSettingsService {
       await oneAtATime(tx, 'settings');
       const before = await readSetting(tx, key);
       if (before.version !== version) throw versionConflict('setting');
+      const value = await change(tx, before.value);
       await writeSetting(tx, key, value, version);
       await this.log(tx, actor, key, shown(before.value), shown(value));
     });
@@ -153,6 +189,25 @@ export class AdminSettingsService {
       ),
     });
   }
+}
+
+/** The sides of the tab icon: browsers and phones make their sizes from it. */
+const ICON_SIDE = 512;
+
+/** Uploads of ours only: this one is on every page, and an icon has to be what it says. */
+async function logoOf(tx: Tx, logo: Picture | null): Promise<Picture | null> {
+  if (!logo) return null;
+  const [file] = await uploadsBehind(tx, [logo], PHOTO_TYPES);
+  if (!file) throw badChoice('logo');
+  return { ...logo, ...file };
+}
+
+async function iconOf(tx: Tx, icon: Picture | null): Promise<Picture | null> {
+  if (!icon) return null;
+  const [file] = await uploadsBehind(tx, [icon], ['image/png']);
+  if (file?.width !== ICON_SIDE || file.height !== ICON_SIDE)
+    throw badChoice('icon');
+  return { ...icon, ...file };
 }
 
 /** A setting with its version, as staff see it. */

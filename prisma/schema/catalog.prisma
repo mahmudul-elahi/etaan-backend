@@ -48,11 +48,12 @@ model Category {
   frontProducts  String[]        @default([])
   frontVersion   Int             @default(1)
 
-  sizeGuide        SizeGuide? @relation(fields: [sizeGuideId], references: [id], onDelete: SetNull)
-  parent           Category?  @relation("CategoryTree", fields: [parentPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
-  children         Category[] @relation("CategoryTree")
-  products         Product[]  @relation("MainCategory")
-  ageGroupProducts Product[]  @relation("AgeGroup")
+  sizeGuide        SizeGuide?         @relation(fields: [sizeGuideId], references: [id], onDelete: SetNull)
+  parent           Category?          @relation("CategoryTree", fields: [parentPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
+  children         Category[]         @relation("CategoryTree")
+  products         Product[]          @relation("MainCategory")
+  ageGroupProducts Product[]          @relation("AgeGroup")
+  discounts        DiscountCategory[]
 
   @@index([parentPath])
 }
@@ -109,12 +110,13 @@ model Product {
   deletedAt         DateTime?
   deletedBy         String?
 
-  category   Category        @relation("MainCategory", fields: [categoryPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
-  ageGroup   Category?       @relation("AgeGroup", fields: [ageGroupPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
+  category   Category          @relation("MainCategory", fields: [categoryPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
+  ageGroup   Category?         @relation("AgeGroup", fields: [ageGroupPath], references: [path], onDelete: Restrict, onUpdate: Cascade)
   skus       ProductSku[]
   photos     ProductPhoto[]
   flashSales FlashSaleItem[]
   cartLines  CartLine[]
+  discounts  DiscountProduct[]
 
   @@index([categoryPath])
   @@index([ageGroupPath])
@@ -162,6 +164,8 @@ model FlashSale {
   endsAt           DateTime
   /// How many of one item a customer may buy in it.
   perCustomerLimit Int       @default(2)
+  /// Its pictures on the home page: StoredBanner in content/pictures.ts.
+  banner           Json?
   version          Int       @default(1)
   /// In the bin since then; deleted for good 30 days later.
   deletedAt        DateTime?

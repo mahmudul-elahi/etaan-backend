@@ -84,6 +84,12 @@ export class ContentController {
     return this.content.activeFlashSales();
   }
 
+  @Get('promotions/banners/active')
+  @ApiOperation({ summary: 'Pictures of the discount codes that work now' })
+  banners() {
+    return this.content.activeBanners();
+  }
+
   @Get('time')
   @ApiOperation({ summary: "The server's clock, for countdowns" })
   time() {

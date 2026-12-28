@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { notFound } from '../../core/store-api/store-error.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
 import { money, type Audience } from '../catalog/product-facts.js';
 import { FIXED_SLUGS } from './fixed-pages.js';
 import { shopSections } from './home-sections.js';
 import { MenuService } from './menu.service.js';
+import { codeBannerSchema, saleBannerSchema, shownBanner } from './pictures.js';
 import { ShopSettingsService } from './shop-settings.service.js';
 
 /** The storefront's menu, home page, text pages, delivery fees and running flash sales. */
@@ -98,6 +100,43 @@ export class ContentService {
           .map((product) => product.id)
           .filter((id) => sale.items.some((item) => item.productId === id)),
         href: sale.href,
+        banner: shownBanner(saleBannerSchema, sale.banner),
       }));
+  }
+
+  /** The pictures of discount codes that work now. Never the code: people get it elsewhere. */
+  async activeBanners() {
+    const now = new Date();
+    const codes = await this.prisma.discount.findMany({
+      where: {
+        deletedAt: null,
+        active: true,
+        startsAt: { lte: now },
+        OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+        banner: { not: Prisma.DbNull },
+      },
+      include: {
+        _count: {
+          select: { orders: { where: { status: { not: 'cancelled' } } } },
+        },
+      },
+      orderBy: [{ startsAt: 'desc' }, { id: 'desc' }],
+    });
+    return codes
+      .filter(
+        ({ usageLimit, _count }) =>
+          usageLimit === null || _count.orders < usageLimit,
+      )
+      .flatMap(({ id, banner, startsAt, endsAt }) => {
+        const shown = shownBanner(codeBannerSchema, banner);
+        return shown
+          ? {
+              id,
+              ...shown,
+              startsAt: startsAt.toISOString(),
+              endsAt: endsAt?.toISOString() ?? null,
+            }
+          : [];
+      });
   }
 }

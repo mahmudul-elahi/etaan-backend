@@ -1,13 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { districtName } from '../../core/geo/districts.js';
-import { addDays, daysBetween } from '../../core/time/dhaka-day.js';
+import { badChoice } from '../../core/store-api/store-error.js';
+import { addDays, daysBetween, dhakaDay } from '../../core/time/dhaka-day.js';
 import { categoryLabel } from '../catalog-admin/admin-product-views.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
+import type { CatalogProduct } from '../catalog/catalog.types.js';
+import { isChoice, pathsOf } from '../catalog/category-tree.js';
+import { skuId, stockLines } from '../catalog/product-facts.js';
+import { colourOf } from '../catalog/shop-options.js';
+import { sameSku } from '../catalog/sku.js';
 import type { Period } from '../orders/order-stats.service.js';
 import { AuditService } from '../staff/audit.service.js';
-import { assertMay, type SignedInStaff } from '../staff/staff.guard.js';
-import { skuId } from '../catalog/product-facts.js';
+import { assertMay, may, type SignedInStaff } from '../staff/staff.guard.js';
 import { optionsText } from '../stock/stock-moves.js';
 import { ReportFigures, type SoldLine } from './report-figures.service.js';
 import type { ReportKind, ReportQuery } from './report.schemas.js';
@@ -24,7 +29,10 @@ export interface Table {
   rows: Row[];
   /** Which fields are added up in `totals`. */
   figures: string[];
+  /** Totals that aren't the sum of a field. */
+  extra?: Record<string, number>;
 }
+type StockOf = Pick<ReportQuery, 'categoryId' | 'productId'>;
 
 /** What customers paid for delivery: in the sales, but of no product. */
 const DELIVERY = { key: 'delivery', label: 'Delivery fees' };
@@ -40,12 +48,16 @@ export class ReportsService {
 
   async report(
     kind: ReportKind,
-    { from, to, export: isExport }: ReportQuery,
+    { from, to, export: isExport, ...only }: ReportQuery,
     staff: SignedInStaff,
   ) {
     if (isExport) assertMay(staff, 'reports.export');
     if (kind.startsWith('profit-')) assertMay(staff, 'products.cost');
-    const { rows, figures } = await this.table(kind, { from, to });
+    const period = { from, to };
+    const { rows, figures, extra } =
+      kind === 'stock'
+        ? await this.stock(period, only, may(staff, 'products.cost'))
+        : await this.table(kind, period);
     if (isExport)
       await this.audit.write(this.prisma, staff, {
         action: 'exported',
@@ -56,19 +68,25 @@ export class ReportsService {
       to,
       rows: rows.slice(0, MAX_ROWS).map(rounded),
       // Of all rows, also those that are cut off.
-      totals: Object.fromEntries(
-        figures.map((figure) => [
-          figure,
-          Math.round(
-            rows.reduce((sum, row) => sum + Number(row[figure] ?? 0), 0),
-          ),
-        ]),
-      ),
+      totals: {
+        ...Object.fromEntries(
+          figures.map((figure) => [
+            figure,
+            Math.round(
+              rows.reduce((sum, row) => sum + Number(row[figure] ?? 0), 0),
+            ),
+          ]),
+        ),
+        ...extra,
+      },
       truncated: rows.length > MAX_ROWS,
     };
   }
 
-  private table(kind: ReportKind, period: Period): Promise<Table> {
+  private table(
+    kind: Exclude<ReportKind, 'stock'>,
+    period: Period,
+  ): Promise<Table> {
     switch (kind) {
       case 'sales-by-day':
         return this.salesByDay(period);
@@ -273,6 +291,87 @@ export class ReportsService {
     };
   }
 
+  /**
+   * What is there now and how long it lasts if it goes on selling as in these days, soonest gone
+   * first. The products of the stock page; archived ones aren't there. With a product, its colours
+   * and sizes.
+   */
+  private async stock(
+    period: Period,
+    { categoryId, productId }: StockOf,
+    withCost: boolean,
+  ): Promise<Table> {
+    const [catalog, lines] = await Promise.all([
+      this.catalog.read(),
+      this.figures.soldLines(period),
+    ]);
+    if (categoryId && !isChoice(catalog.categoryByPath.get(categoryId)))
+      throw badChoice('categoryId');
+    // Days that are still to come sold nothing yet.
+    const today = dhakaDay(new Date());
+    const last = period.to < today ? period.to : today;
+    const days = Math.max(0, daysBetween(period.from, last));
+    const figuresOf = (
+      { cost }: CatalogProduct,
+      left: { qty: number }[],
+      sales: SoldLine[],
+    ) => {
+      const inStock = left.reduce((sum, { qty }) => sum + qty, 0);
+      const sold = sales.reduce((sum, { items }) => sum + items, 0);
+      return {
+        inStock,
+        ...(withCost && { value: cost === null ? null : inStock * cost }),
+        sold,
+        daysLeft: sold > 0 ? Math.floor((inStock * days) / sold) : null,
+      };
+    };
+
+    const products = catalog.all.filter((product) =>
+      productId
+        ? product.id === productId
+        : product.status !== 'archived' &&
+          (!categoryId || pathsOf(catalog, product).includes(categoryId)),
+    );
+    if (productId && products.length === 0) throw badChoice('productId');
+    const rows: Row[] = productId
+      ? products.flatMap((product) =>
+          stockLines(product).map((cell) => ({
+            key: skuId(product.id, cell.colour, cell.size),
+            label: `${product.name}, ${optionsText(colourOf(catalog.options, cell.colour).name, cell.size)}`,
+            productId: product.id,
+            colour: cell.colour,
+            size: cell.size,
+            ...figuresOf(
+              product,
+              [cell],
+              lines.filter((line) => sameSku(line, { ...cell, productId })),
+            ),
+          })),
+        )
+      : withSales(products, lines).map(([product, sales]) => ({
+          key: product.id,
+          label: product.name,
+          ...figuresOf(product, stockLines(product), sales),
+        }));
+    const daysLeftOf = ({ daysLeft }: Row) =>
+      daysLeft === null ? Infinity : Number(daysLeft);
+    return {
+      figures: ['inStock', ...(withCost ? ['value'] : []), 'sold'],
+      rows: productId
+        ? rows
+        : rows.toSorted((a, b) =>
+            daysLeftOf(a) === daysLeftOf(b)
+              ? a.label.localeCompare(b.label)
+              : daysLeftOf(a) - daysLeftOf(b),
+          ),
+      ...(withCost && {
+        extra: {
+          unknownCost: products.filter(({ cost }) => cost === null).length,
+        },
+      }),
+    };
+  }
+
   private async salesByDistrict(period: Period): Promise<Table> {
     const districts = await this.figures.byDistrict(period);
     return {
@@ -323,6 +422,14 @@ function grouped(lines: SoldLine[], keyOf: (line: SoldLine) => string) {
     groups.set(key, [...(groups.get(key) ?? []), line]);
   }
   return groups;
+}
+
+/** Each of these products with what was sold of it. */
+function withSales(products: CatalogProduct[], lines: SoldLine[]) {
+  const sales = grouped(lines, ({ productId }) => productId);
+  return products.map(
+    (product) => [product, sales.get(product.id) ?? []] as const,
+  );
 }
 
 /** The sum of the amounts of each key. */

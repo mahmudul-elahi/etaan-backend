@@ -17,6 +17,7 @@ import { StoreController } from '../../core/store-api/store-controller.decorator
 import { StoreError } from '../../core/store-api/store-error.js';
 import { StoreInput } from '../../core/store-api/store-input.pipe.js';
 import { StaffCan } from '../staff/staff.guard.js';
+import { PHOTO_TYPES } from '../catalog/product-facts.js';
 import { IMMUTABLE } from '../media/media-storage.js';
 import {
   MAX_BYTES,
@@ -24,12 +25,21 @@ import {
   uploadBytesSchema,
   uploadRequestSchema,
 } from './photo-uploads.service.js';
-import { PHOTO_TYPE } from './product-photos.js';
 
-/** Photos of products and categories, and pictures for the content pages. */
-const UPLOADERS = ['products.edit', 'categories.edit', 'media.create'] as const;
+/**
+ * Photos of products and categories, pictures for the content pages, flash sales and discount
+ * codes, and the shop's logo and tab icon.
+ */
+const UPLOADERS = [
+  'products.edit',
+  'categories.edit',
+  'media.create',
+  'promotions.create',
+  'promotions.edit',
+  'settings.edit',
+] as const;
 
-const photoBytes = raw({ type: PHOTO_TYPE, limit: MAX_BYTES });
+const photoBytes = raw({ type: PHOTO_TYPES, limit: MAX_BYTES });
 
 /** The photo itself as the body. Read only here, after the guards: nobody else's 3 MB count. */
 async function bytesIn(request: Request, response: Response) {
@@ -40,7 +50,7 @@ async function bytesIn(request: Request, response: Response) {
   }).catch(() => undefined);
   const body: unknown = request.body;
   if (Buffer.isBuffer(body) && body.length > 0) return body;
-  throw new StoreError(422, 'VALIDATION_FAILED', 'Send one WebP photo.');
+  throw new StoreError(422, 'VALIDATION_FAILED', 'Send one WebP or PNG photo.');
 }
 
 @StoreController('', 'Product photos')
@@ -96,10 +106,9 @@ export class PhotosController {
     @FromBrowser() browser: Browser | null,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const bytes = await this.photos.read(id);
-    if (!browser)
-      return { contentType: PHOTO_TYPE, data: bytes.toString('base64') };
+    const { contentType, bytes } = await this.photos.read(id);
+    if (!browser) return { contentType, data: bytes.toString('base64') };
     response.setHeader('Cache-Control', IMMUTABLE);
-    return new StreamableFile(bytes, { type: PHOTO_TYPE });
+    return new StreamableFile(bytes, { type: contentType });
   }
 }

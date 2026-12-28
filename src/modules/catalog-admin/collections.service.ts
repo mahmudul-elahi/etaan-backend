@@ -160,10 +160,15 @@ export class CollectionsService {
         where: { id },
         data: { ...input, version: version + 1, updatedAt: new Date() },
       });
+      const products = await tx.product.findMany({
+        where: { id: { in: [...before.productIds, ...after.productIds] } },
+        select: { id: true, name: true },
+      });
+      const names = new Map(products.map((each) => [each.id, each.name]));
       const shown = ({ name, active, productIds }: Collection) => ({
         name,
         active,
-        products: productIds,
+        products: productIds.map((each) => names.get(each) ?? each),
       });
       await this.audit.write(tx, actor, {
         action: 'updated',

@@ -16,8 +16,13 @@ import { skuId, toImage } from '../catalog/product-facts.js';
 import { colourOf } from '../catalog/shop-options.js';
 import { keyOf, photoOf, type SkuKey } from '../catalog/sku.js';
 import { AuditService, type Actor } from '../staff/audit.service.js';
-import { moveStock, optionsText } from './stock-moves.js';
-import type { StockCount, StockHistory, StockList } from './stock.schemas.js';
+import { moveStock, optionsText, type StockCause } from './stock-moves.js';
+import type {
+  StockAdjust,
+  StockCount,
+  StockHistory,
+  StockList,
+} from './stock.schemas.js';
 
 const imageOf = (sku: CatalogSku) =>
   sku.product.photos.length > 0 ? toImage(photoOf(sku)) : null;
@@ -126,34 +131,55 @@ export class StockService {
     );
   }
 
-  /** All of it or nothing: a piece sold while they counted makes the whole count wrong. */
+  /** What is on the shelf, whatever the shop thought. */
   async count({ lines, note }: StockCount, actor: Actor) {
-    const corrected = await this.catalog.exclusive(async (tx, catalog) => {
-      const counted = lines.map((line) => {
+    const corrected = await this.change(
+      lines.map(({ skuId, expected, counted }) => ({
+        skuId,
+        expected,
+        change: counted - expected,
+      })),
+      { reason: 'count', note },
+      actor,
+    );
+    return { corrected };
+  }
+
+  /** Pieces that came or went without an order, and why. */
+  async adjust({ lines, reason, note }: StockAdjust, actor: Actor) {
+    return { changed: await this.change(lines, { reason, note }, actor) };
+  }
+
+  /**
+   * All of it or nothing: a piece sold since staff saw the page makes every line wrong. Answers how
+   * many lines changed something.
+   */
+  private change(
+    lines: { skuId: string; expected: number; change: number }[],
+    cause: Pick<StockCause, 'reason' | 'note'>,
+    actor: Actor,
+  ): Promise<number> {
+    return this.catalog.exclusive(async (tx, catalog) => {
+      const seen = lines.map((line) => {
         const sku = catalog.skus.get(line.skuId);
         if (!sku) throw badChoice('lines');
         return { ...line, sku };
       });
-      const changed = counted.filter(
-        ({ sku, expected }) => sku.qty !== expected,
-      );
-      if (changed.length > 0)
+      const outdated = seen.filter(({ sku, expected }) => sku.qty !== expected);
+      if (outdated.length > 0)
         throw conflict('STOCK_CHANGED', 'The stock has changed meanwhile.', {
-          skuIds: changed.map(({ skuId }) => skuId),
+          skuIds: outdated.map(({ skuId }) => skuId),
         });
-      const wrong = counted.filter(({ sku, counted }) => sku.qty !== counted);
-      if (wrong.length === 0) return 0;
+      const changes = seen.filter(({ change }) => change !== 0);
+      if (changes.length === 0) return 0;
       await moveStock(
         tx,
-        wrong.map(({ sku, counted }) => ({
-          ...keyOf(sku),
-          change: counted - sku.qty,
-        })),
-        { reason: 'count', by: actor.staff.name, note },
+        changes.map(({ sku, change }) => ({ ...keyOf(sku), change })),
+        { ...cause, by: actor.staff.name },
       );
       await this.catalog.markChanged(tx);
       const products = new Map(
-        wrong.map(({ sku }) => [sku.product.id, sku.product]),
+        changes.map(({ sku }) => [sku.product.id, sku.product]),
       );
       await this.audit.write(
         tx,
@@ -161,18 +187,17 @@ export class StockService {
         ...[...products.values()].map(({ id, name }) => ({
           action: 'changedStock' as const,
           entity: { type: 'product', id, label: name },
-          changes: wrong
+          changes: changes
             .filter(({ sku }) => sku.product.id === id)
-            .map(({ sku, counted }) => ({
+            .map(({ sku, change }) => ({
               field: `stock ${sku.colour} / ${sku.size}`,
               before: String(sku.qty),
-              after: String(counted),
+              after: String(sku.qty + change),
             })),
         })),
       );
-      return wrong.length;
+      return changes.length;
     });
-    return { corrected };
   }
 }
 

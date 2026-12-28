@@ -1,5 +1,6 @@
 import type { CartLine } from '../../generated/prisma/client.js';
 import type { Catalog, CatalogSku } from '../catalog/catalog.types.js';
+import { pathsOf } from '../catalog/category-tree.js';
 import { money } from '../catalog/product-facts.js';
 import {
   findSku,
@@ -42,13 +43,15 @@ export function bagLines(
 }
 
 /** What price rules look at: only what can be bought. */
-export const pricedLines = (lines: BagLine[]): PricedLine[] =>
+export const pricedLines = (catalog: Catalog, lines: BagLine[]): PricedLine[] =>
   lines
     .filter(({ offer }) => offer.status === 'ok')
-    .map(({ offer, qty }) => ({
+    .map(({ sku, offer, qty }) => ({
       price: offer.price,
       onSale: offer.onSale,
       qty,
+      productId: sku.product.id,
+      categories: pathsOf(catalog, sku.product),
     }));
 
 /** The bag as the shop shows it, at today's prices. What can't be bought stays in it and costs 0. */
@@ -73,7 +76,7 @@ export function toCartView(
       stockStatus: offer.stockStatus,
     };
   });
-  const subtotal = subtotalOf(pricedLines(lines));
+  const subtotal = subtotalOf(pricedLines(catalog, lines));
   return {
     id,
     lines: rows,

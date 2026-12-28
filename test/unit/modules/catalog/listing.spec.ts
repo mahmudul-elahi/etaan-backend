@@ -97,6 +97,7 @@ describe('product listing', () => {
       startsAt: new Date('2026-12-20T00:00:00Z'),
       endsAt: new Date('2026-12-22T00:00:00Z'),
       perCustomerLimit: 2,
+      banner: null,
       version: 1,
       deletedAt: null,
       deletedBy: null,

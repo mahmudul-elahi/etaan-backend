@@ -83,10 +83,13 @@ export class StaffAccountsService {
       const created = await tx.staff.create({
         data: { id: newId('stf'), name, email, role, ...columns },
       });
+      const names = await this.roles.namesOf([role], tx);
       await this.audit.write(tx, actor, {
         action: 'invited',
         entity: staffEntity(created),
-        changes: [{ field: 'role', before: null, after: role }],
+        changes: [
+          { field: 'role', before: null, after: names.get(role) ?? role },
+        ],
       });
       return created;
     });
@@ -126,14 +129,16 @@ export class StaffAccountsService {
           ...(losesAccess && { sessions: { deleteMany: {} } }),
         },
       });
+      const names = await this.roles.namesOf([before.role, role], tx);
+      const nameOf = (id: string) => names.get(id) ?? id;
       await this.audit.write(tx, actor, {
         action: 'updated',
         entity: staffEntity(after),
         changes: changedFields(
           ['name', 'role', 'active'],
           // That the name changed, not from what.
-          { name: null, role: before.role, active: wasActive },
-          { name: null, role, active },
+          { name: null, role: nameOf(before.role), active: wasActive },
+          { name: null, role: nameOf(role), active },
         ).concat(
           name === before.name
             ? []

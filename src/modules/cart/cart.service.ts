@@ -119,14 +119,22 @@ export class CartService {
     const catalog = await this.catalog.read();
     const now = new Date();
     const lines = await this.lines(this.prisma, catalog, owner, now);
-    const found = await checkCode(this.prisma, code, pricedLines(lines), {
-      phone: null,
-      now,
-    });
+    const found = await checkCode(
+      this.prisma,
+      code,
+      pricedLines(catalog, lines),
+      {
+        phone: null,
+        now,
+      },
+    );
     if (!found.ok && found.reason === 'min_spend')
       throw refused('CODE_MIN_SPEND', 'The bag is worth too little for it.', {
         minSpend: money(found.minSpend),
       });
+    // Like a bag that is worth too little: the code is right, so it is no guess.
+    if (!found.ok && found.reason === 'no_match')
+      throw refused('CODE_NO_MATCH', 'It is for nothing in this bag.');
     if (!found.ok) {
       for (const { key, max } of counters)
         if ((await this.redis.increment(key, CODES_WINDOW)) === max)
@@ -253,7 +261,7 @@ export class CartService {
     const lines = bagLines(catalog, cart?.lines ?? [], now);
     // Kept when it doesn't work at the moment: with one more item it may again.
     const found = cart?.discountCode
-      ? await checkCode(db, cart.discountCode, pricedLines(lines), {
+      ? await checkCode(db, cart.discountCode, pricedLines(catalog, lines), {
           phone: null,
           now,
         })

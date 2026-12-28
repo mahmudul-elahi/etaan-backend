@@ -354,6 +354,31 @@ describe('Tools for the catalogue (e2e)', () => {
       (await shop.send('get', '/catalog/collections')).data.items;
     expect(await inShop()).toEqual(ids);
     expect(await inShop('&sort=relevance')).toEqual(ids);
+    // Another order, and back: the activity log has names, not ids.
+    for (const [version, productIds] of [[...ids].reverse(), ids].entries())
+      expect(
+        await manager('patch', `/admin/collections/${id}`, {
+          name: `Eid ${shop.run}`,
+          active: true,
+          productIds,
+          version: version + 1,
+        }),
+      ).toMatchObject({ status: 200 });
+    const log = await admin(
+      'get',
+      `/admin/audit?entity=collection&entityId=${id}`,
+    );
+    const nameOf = async (each: string) =>
+      (await shop.prisma.product.findUniqueOrThrow({ where: { id: each } }))
+        .name;
+    const names = await Promise.all(ids.map(nameOf));
+    expect(log.data.items[0].changes).toEqual([
+      {
+        field: 'products',
+        before: [...names].reverse().join(', '),
+        after: names.join(', '),
+      },
+    ]);
     expect(await listed()).toContainEqual({ id, name: `Eid ${shop.run}` });
     const { data: home } = await admin('get', '/admin/content/home');
     const rail = {

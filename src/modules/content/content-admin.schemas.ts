@@ -9,15 +9,10 @@ import {
 import { slugSchema } from '../../core/store-api/slug.js';
 import { shopPath, textHref } from './links.js';
 import { menuValueSchema } from './menu.js';
+import { bannerPictures, pictureSchema } from './pictures.js';
 
 // ---- Home page and announcement ----
 
-const picture = z.object({
-  src: z.string().min(1).max(500),
-  alt: line(0, 200),
-  width: z.int().positive().max(20_000),
-  height: z.int().positive().max(20_000),
-});
 const rail = z
   .object({
     category: z.string().max(200).nullish(),
@@ -43,7 +38,7 @@ const placed = {
   id: id.nullish(),
   hidden: z.boolean().default(false),
 };
-const banner = { desktopImage: picture, mobileImage: picture, href: shopPath };
+const banner = { ...bannerPictures, href: shopPath };
 
 const homeSection = z.discriminatedUnion('type', [
   z.object({
@@ -59,7 +54,9 @@ const homeSection = z.discriminatedUnion('type', [
     type: z.literal('tileGrid'),
     title: line(1, 80),
     tiles: z
-      .array(z.object({ title: line(1, 60), href: shopPath, image: picture }))
+      .array(
+        z.object({ title: line(1, 60), href: shopPath, image: pictureSchema }),
+      )
       .min(1)
       .max(24),
   }),

@@ -14,14 +14,21 @@ import { PrismaService } from '../../core/database/prisma.service.js';
 import { isUniqueViolation } from '../../core/database/unique-violation.js';
 import { RedisService } from '../../core/redis/redis.service.js';
 import { notFound, StoreError } from '../../core/store-api/store-error.js';
-import { photoKey, photoUrl } from '../catalog/product-facts.js';
+import {
+  endingOf,
+  isPhotoType,
+  PHOTO_TYPES,
+  photoKey,
+  photoUrl,
+  proxyUrl,
+  type PhotoType,
+} from '../catalog/product-facts.js';
 import {
   IMMUTABLE,
   MEDIA_DISK,
   PENDING_PREFIX,
 } from '../media/media-storage.js';
 import { toFileId, toMediaId } from '../media/media-id.js';
-import { PHOTO_TYPE } from './product-photos.js';
 
 const UPLOAD_TTL = 15 * 60_000;
 /** The console shrinks photos before it sends them. */
@@ -29,14 +36,16 @@ export const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_SIDE = 2400;
 
 const side = z.int().min(1).max(MAX_SIDE);
+/** PNG is for the logo and the tab icon: products and pages take WebP only. */
+const contentType = z.enum(PHOTO_TYPES);
 export const uploadRequestSchema = z.object({
-  contentType: z.literal(PHOTO_TYPE),
+  contentType,
   bytes: z.int().min(1).max(MAX_BYTES),
   width: side,
   height: side,
 });
 export const uploadBytesSchema = z.object({
-  contentType: z.literal(PHOTO_TYPE),
+  contentType,
   data: z.base64(),
 });
 
@@ -45,25 +54,29 @@ type Announced = z.output<typeof uploadRequestSchema>;
 const announcedKey = (fileId: string) => `store:photo:${fileId}`;
 const bytesKey = (fileId: string) => `store:photo:${fileId}:bytes`;
 /** Where a browser puts a photo itself (MEDIA_DIRECT_UPLOAD), until it is confirmed. */
-const pendingKey = (fileId: string) => `${PENDING_PREFIX}${fileId}.webp`;
+const pendingKey = (fileId: string, type: PhotoType) =>
+  `${PENDING_PREFIX}${fileId}.${endingOf(type)}`;
 
 const noUpload = () => notFound('This upload does not exist.');
 
 /** The bytes have to be the picture that was announced, and really decode as one. */
 async function assertAnnounced(bytes: Buffer, announced: Announced) {
-  const picture = await sharp(bytes)
+  const isIt = await sharp(bytes)
     .metadata()
-    .then(async (metadata) => {
+    .then(async ({ format, width, height }) => {
+      if (
+        format !== endingOf(announced.contentType) ||
+        bytes.length !== announced.bytes ||
+        width !== announced.width ||
+        height !== announced.height
+      )
+        return false;
+      // Only now: a small PNG can be a huge picture.
       await sharp(bytes).stats();
-      return metadata;
+      return true;
     })
-    .catch(() => null);
-  if (
-    picture?.format !== 'webp' ||
-    bytes.length !== announced.bytes ||
-    picture.width !== announced.width ||
-    picture.height !== announced.height
-  )
+    .catch(() => false);
+  if (!isIt)
     throw new StoreError(
       422,
       'VALIDATION_FAILED',
@@ -96,7 +109,7 @@ export class PhotoUploadsService {
     const mediaId = toMediaId(fileId);
     return {
       mediaId,
-      upload: await this.uploadTo(fileId, photo.bytes, path),
+      upload: await this.uploadTo(fileId, photo, path),
       expiresAt: new Date(Date.now() + UPLOAD_TTL).toISOString(),
     };
   }
@@ -129,23 +142,24 @@ export class PhotoUploadsService {
       throw error;
     }
     const { fileId: id, announced } = upload;
-    const key = photoKey(id);
+    const { contentType: type, width, height } = announced;
+    const key = photoKey(id, type);
     await this.disk.put(key, bytes, {
-      contentType: PHOTO_TYPE,
+      contentType: type,
       cacheControl: IMMUTABLE,
     });
     try {
       await this.prisma.mediaFile.create({
         data: {
           id,
-          name: `${mediaId}.webp`,
+          name: `${mediaId}.${endingOf(type)}`,
           key,
-          contentType: PHOTO_TYPE,
+          contentType: type,
           kind: 'IMAGE',
           size: bytes.length,
           originalSize: bytes.length,
-          width: announced.width,
-          height: announced.height,
+          width,
+          height,
         },
       });
     } catch (error) {
@@ -155,35 +169,41 @@ export class PhotoUploadsService {
     await this.redis.del(announcedKey(id), bytesKey(id));
     // What stays behind is removed by the daily upkeep.
     if (this.direct)
-      await this.disk.delete(pendingKey(id)).catch(() => undefined);
-    return answer(mediaId, announced.width, announced.height);
+      await this.disk.delete(pendingKey(id, type)).catch(() => undefined);
+    return answer(mediaId, { contentType: type, width, height });
   }
 
-  async read(mediaId: string): Promise<Buffer> {
+  async read(
+    mediaId: string,
+  ): Promise<{ contentType: PhotoType; bytes: Buffer }> {
     const fileId = toFileId(mediaId);
     const file = fileId
       ? await this.prisma.mediaFile.findUnique({ where: { id: fileId } })
       : null;
-    if (file?.contentType !== PHOTO_TYPE) throw notFound('No such photo.');
+    if (!file || !isPhotoType(file.contentType))
+      throw notFound('No such photo.');
     const { body } = await this.disk.get(file.key);
-    return buffer(body);
+    return { contentType: file.contentType, bytes: await buffer(body) };
   }
 
-  private async uploadTo(fileId: string, bytes: number, path: string) {
+  private async uploadTo(
+    fileId: string,
+    { bytes, contentType: type }: Announced,
+    path: string,
+  ) {
     if (!this.direct)
       return {
         // Not the storage's address: it doesn't have to be reachable from browsers.
         url: `${path}/${toMediaId(fileId)}/upload`,
         method: 'PUT',
-        headers: { 'Content-Type': PHOTO_TYPE },
+        headers: { 'Content-Type': type },
       };
-    const { url, method } = await this.disk.signedUpload(pendingKey(fileId), {
-      contentType: PHOTO_TYPE,
-      contentLength: bytes,
-      expiresIn: UPLOAD_TTL,
-    });
+    const { url, method } = await this.disk.signedUpload(
+      pendingKey(fileId, type),
+      { contentType: type, contentLength: bytes, expiresIn: UPLOAD_TTL },
+    );
     // The length is signed too, but browsers send it by themselves and refuse to be told.
-    return { url, method, headers: { 'Content-Type': PHOTO_TYPE } };
+    return { url, method, headers: { 'Content-Type': type } };
   }
 
   /** The answer for a photo that is confirmed already. */
@@ -193,7 +213,11 @@ export class PhotoUploadsService {
       ? await this.prisma.mediaFile.findUnique({ where: { id: fileId } })
       : null;
     return saved?.width && saved.height
-      ? answer(mediaId, saved.width, saved.height)
+      ? answer(mediaId, {
+          contentType: saved.contentType,
+          width: saved.width,
+          height: saved.height,
+        })
       : null;
   }
 
@@ -205,7 +229,9 @@ export class PhotoUploadsService {
       return Buffer.from(data, 'base64');
     }
     try {
-      const { body } = await this.disk.get(pendingKey(fileId));
+      const { body } = await this.disk.get(
+        pendingKey(fileId, announced.contentType),
+      );
       const bytes = await buffer(body);
       await assertAnnounced(bytes, announced);
       return bytes;
@@ -225,9 +251,19 @@ export class PhotoUploadsService {
   }
 }
 
-const answer = (mediaId: string, width: number, height: number) => ({
+const answer = (
+  mediaId: string,
+  {
+    contentType: type,
+    width,
+    height,
+  }: { contentType: string; width: number; height: number },
+) => ({
   mediaId,
-  url: photoUrl({ mediaId, src: null }),
+  url:
+    type === 'image/webp'
+      ? photoUrl({ mediaId, src: null })
+      : proxyUrl(mediaId),
   width,
   height,
 });

@@ -55,7 +55,13 @@ export interface NewOrder {
     name: string;
     etaDays: { min: number; max: number };
   };
-  lines: { sku: CatalogSku; qty: number; price: number; onSale: boolean }[];
+  lines: {
+    sku: CatalogSku;
+    qty: number;
+    price: number;
+    onSale: boolean;
+    discounted?: boolean | null;
+  }[];
   amounts: Amounts;
   /** `code` is "" for one that staff gave. */
   discount?: { id?: string; code: string; reason?: string } | null;

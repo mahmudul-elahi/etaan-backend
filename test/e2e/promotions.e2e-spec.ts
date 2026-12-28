@@ -76,6 +76,13 @@ describe('Promotions (e2e)', () => {
     await admin('post', '/admin/items/discounts/off', {
       ids: [made.data.id],
     });
+    const log = await admin(
+      'get',
+      `/admin/audit?entity=discount&entityId=${made.data.id}`,
+    );
+    expect(log.data.items[0].changes).toEqual([
+      { field: 'active', before: 'yes', after: 'no' },
+    ]);
     const off = await apply(body.code);
     const unknown = await apply('NOSUCHCODE');
     expect(off.error?.code).toBe(unknown.error?.code);

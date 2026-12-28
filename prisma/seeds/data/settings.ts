@@ -128,6 +128,8 @@ export const SETTINGS: Settings = {
     address: '',
     openingHours: '',
     social: { facebook: '', instagram: '', youtube: '', tiktok: '' },
+    logo: null,
+    icon: null,
   },
   invoice: { bin: '', vatPercent: null },
 };

@@ -8,6 +8,12 @@ enum StockReason {
   count
   correction
   import
+  /// These staff give when they change the stock by hand.
+  damaged
+  lost
+  found
+  gift
+  other
 }
 
 /// Every change of stock, written with it. Names are copied in: they outlive the product.

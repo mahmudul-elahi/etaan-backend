@@ -16,8 +16,18 @@ import type {
   Product,
 } from '../../generated/prisma/client.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
+import { inShopOrder, isChoice, pathsOf } from '../catalog/category-tree.js';
 import { money } from '../catalog/product-facts.js';
+import {
+  bannerColumn,
+  mediaIdsOf,
+  picturesOf,
+  saleBannerSchema,
+  shownBanner,
+  usePictures,
+} from '../content/pictures.js';
 import { freeCopyName, ItemKinds } from '../items/item-kinds.js';
+import { recordMediaUse } from '../media/media-use.js';
 import {
   AuditService,
   changedFields,
@@ -30,6 +40,10 @@ import type {
 } from './promotion.schemas.js';
 
 type Tx = Prisma.TransactionClient;
+
+/** As many as a sale can have. */
+const MAX_ITEMS = 200;
+
 type FlashItem = FlashSaleItem & {
   product: Pick<Product, 'name' | 'price' | 'deletedAt'>;
 };
@@ -52,6 +66,9 @@ const statusOf = (
   return startsAt > now ? ('scheduled' as const) : ('active' as const);
 };
 
+const bannerOf = ({ banner }: Pick<FlashSale, 'banner'>) =>
+  shownBanner(saleBannerSchema, banner);
+
 const toRow = (sale: FlashSale, now: Date) => ({
   id: sale.id,
   version: sale.version,
@@ -60,6 +77,7 @@ const toRow = (sale: FlashSale, now: Date) => ({
   endsAt: sale.endsAt.toISOString(),
   status: statusOf(sale, now),
   perCustomerLimit: sale.perCustomerLimit,
+  banner: bannerOf(sale),
 });
 
 const toDetail = (sale: FullSale) => ({
@@ -88,6 +106,7 @@ const auditView = (sale: FullSale) => ({
   items: sale.items.map(
     ({ product, price }) => `${product.name}: ${price / 100}`,
   ),
+  banner: picturesOf(bannerOf(sale)).map(({ src }) => src),
 });
 const AUDITED = [
   'title',
@@ -95,6 +114,7 @@ const AUDITED = [
   'endsAt',
   'perCustomerLimit',
   'items',
+  'banner',
 ] as const;
 
 /** Flash sales as staff plan them. The shop follows its own clock: see `priceAt`. */
@@ -123,9 +143,11 @@ export class FlashSalesService {
         const moved =
           Math.ceil(Math.max(now + year - source.startsAt.getTime(), 0) / DAY) *
           DAY;
-        return tx.flashSale.create({
+        const banner = bannerOf(source);
+        const copy = await tx.flashSale.create({
           data: {
             ...source,
+            banner: bannerColumn(banner),
             id: newId('fls'),
             title: await freeCopyName(source.title, 80, () =>
               Promise.resolve(false),
@@ -140,7 +162,10 @@ export class FlashSalesService {
             },
           },
         });
+        await recordPictures(tx, copy.id, banner);
+        return copy;
       },
+      onPurge: (tx, { id }) => recordPictures(tx, id, null),
       assertDeletable: (_tx, sale) => {
         assertNotStarted(sale);
         return Promise.resolve();
@@ -180,7 +205,31 @@ export class FlashSalesService {
     return toDetail(await load(this.prisma, id));
   }
 
-  create({ items, ...sale }: FlashCreate, actor: Actor) {
+  /**
+   * What a category and those below it have in the shop, to put in a sale at once. The sale keeps
+   * the products: one that joins the category later isn't in it.
+   */
+  async categoryProducts(path: string) {
+    const catalog = await this.catalog.read();
+    const category = catalog.categoryByPath.get(path);
+    if (!category || !isChoice(category)) throw badChoice('categoryId');
+    const products = inShopOrder(
+      category,
+      catalog.active.filter((product) =>
+        pathsOf(catalog, product).includes(path),
+      ),
+    );
+    return {
+      items: products.slice(0, MAX_ITEMS).map(({ id, name, price }) => ({
+        productId: id,
+        name,
+        price: money(price),
+      })),
+      total: products.length,
+    };
+  }
+
+  create({ items, banner, ...sale }: FlashCreate, actor: Actor) {
     return this.catalog.write(async (tx) => {
       await assertItems(tx, items);
       await assertNoOverlap(
@@ -188,10 +237,17 @@ export class FlashSalesService {
         sale,
         items.map(({ productId }) => productId),
       );
+      await usePictures(tx, picturesOf(banner), 'banner');
       const created = await tx.flashSale.create({
-        data: { id: newId('fls'), ...sale, items: { create: toItems(items) } },
+        data: {
+          id: newId('fls'),
+          ...sale,
+          banner: bannerColumn(banner),
+          items: { create: toItems(items) },
+        },
         include: rows,
       });
+      await recordPictures(tx, created.id, banner);
       await this.audit.write(tx, actor, {
         action: 'created',
         entity: asEntity(created),
@@ -200,7 +256,11 @@ export class FlashSalesService {
     });
   }
 
-  update(id: string, { items, version, ...sale }: FlashUpdate, actor: Actor) {
+  update(
+    id: string,
+    { items, version, banner, ...sale }: FlashUpdate,
+    actor: Actor,
+  ) {
     return this.catalog.write(async (tx) => {
       const before = await load(tx, id);
       if (before.version !== version) throw versionConflict('flash sale');
@@ -212,16 +272,19 @@ export class FlashSalesService {
         items.map(({ productId }) => productId),
         id,
       );
+      await usePictures(tx, picturesOf(banner), 'banner');
       await tx.flashSaleItem.deleteMany({ where: { flashSaleId: id } });
       const after = await tx.flashSale.update({
         where: { id },
         data: {
           ...sale,
+          banner: bannerColumn(banner),
           version: { increment: 1 },
           items: { create: toItems(items) },
         },
         include: rows,
       });
+      if (banner !== undefined) await recordPictures(tx, id, banner);
       await this.audit.write(tx, actor, {
         action: 'updated',
         entity: asEntity(after),
@@ -272,6 +335,18 @@ export class FlashSalesService {
 }
 
 const ended = () => conflict('ENDED', 'This sale is over.');
+
+/** So nobody deletes them from the photo library while the sale has them. */
+const recordPictures = (
+  tx: Tx,
+  id: string,
+  banner: Parameters<typeof picturesOf>[0],
+) =>
+  recordMediaUse(
+    tx,
+    { entityType: 'flashSale', entityId: id, field: 'banner' },
+    mediaIdsOf(picturesOf(banner)),
+  );
 
 const toItems = (items: FlashCreate['items']) =>
   items.map(({ productId, salePrice }) => ({ productId, price: salePrice }));

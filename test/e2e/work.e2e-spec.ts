@@ -1,4 +1,5 @@
-import { dhakaDay } from '@src/core/time/dhaka-day.js';
+import { randomUUID } from 'node:crypto';
+import { addDays, dhakaDay } from '@src/core/time/dhaka-day.js';
 import { UpkeepService } from '@src/modules/upkeep/upkeep.service.js';
 import {
   PRICE,
@@ -30,6 +31,7 @@ describe('Stock, reports and work (e2e)', () => {
     await shop.prisma.repeatingExpense.deleteMany({ where: { note: mine } });
     await shop.prisma.messageTemplate.deleteMany({ where: { name: mine } });
     await shop.close();
+    await shop.prisma.customRole.deleteMany({ where: { name: mine } });
   });
 
   const upkeep = () => shop.app.get(UpkeepService, { strict: false });
@@ -75,6 +77,83 @@ describe('Stock, reports and work (e2e)', () => {
           item: { skuId: m, options: expect.stringMatching(/ · M$/) },
         },
       ]);
+    });
+
+    it('writes down what was damaged or found, once, and only what adds up', async () => {
+      const id = await shop.addProduct(10);
+      const [m, l] = [`${id}-white-M`, `${id}-white-L`];
+      const adjust = (body: object, headers?: object) =>
+        admin.call(
+          'post',
+          '/admin/stock/adjust',
+          { reason: 'damaged', note: '', ...body },
+          headers,
+        );
+      const lines = [
+        { skuId: m, expected: 10, change: -2 },
+        { skuId: l, expected: 10, change: 3 },
+      ];
+      const key = { 'idempotency-key': randomUUID() };
+      for (let n = 0; n < 2; n += 1)
+        expect(await adjust({ lines }, key)).toMatchObject({
+          status: 200,
+          data: { changed: 2 },
+        });
+      const { data } = await admin.call('get', `/admin/stock?q=${id}`);
+      expect(
+        data.items.map(({ skuId, qty }: any) => [skuId, qty]).sort(),
+      ).toEqual([
+        [l, 13],
+        [m, 8],
+      ]);
+
+      expect(
+        await adjust({
+          lines: [
+            { skuId: l, expected: 13, change: 1 },
+            { skuId: m, expected: 10, change: -1 },
+          ],
+        }),
+      ).toMatchObject({
+        status: 409,
+        error: { code: 'STOCK_CHANGED', meta: { skuIds: [m] } },
+      });
+      const line = { skuId: m, expected: 8, change: -1 };
+      for (const wrong of [
+        { lines: [{ ...line, change: -9 }] },
+        { lines: [{ ...line, change: 0 }] },
+        { lines: [line, line] },
+        { lines: [] },
+        { lines: [line], reason: 'count' },
+        { lines: [line], reason: 'other' },
+      ])
+        expect((await adjust(wrong)).status).toBe(422);
+      expect(
+        await adjust({ lines: [line], reason: 'other', note: 'For a photo' }),
+      ).toMatchObject({ status: 200 });
+
+      const name = encodeURIComponent(data.items[0].productName);
+      const history = async (reason: string) =>
+        (
+          await admin.call(
+            'get',
+            `/admin/stock/history?reason=${reason}&q=${name}`,
+          )
+        ).data.items;
+      expect(await history('damaged')).toHaveLength(2);
+      expect(await history('other')).toMatchObject([
+        { change: -1, left: 7, note: 'For a photo', order: null },
+      ]);
+      const viewer = await shop.signIn('viewer');
+      expect(
+        (
+          await viewer.call('post', '/admin/stock/adjust', {
+            lines: [line],
+            reason: 'lost',
+            note: '',
+          })
+        ).status,
+      ).toBe(403);
     });
 
     it('receives a purchase once, and works out what a piece costs', async () => {
@@ -225,6 +304,89 @@ describe('Stock, reports and work (e2e)', () => {
   });
 
   describe('reports', () => {
+    it('says how long the stock lasts, and what it is worth to those who may know', async () => {
+      const known = await shop.addProduct(10, { cost: 60_000 });
+      const unknown = await shop.addProduct(4, { categoryPath: 'men/jeans' });
+      await shop.addProduct(4, { status: 'archived' });
+      await shop.order(admin.call, [{ skuId: `${known}-white-M`, qty: 4 }]);
+      const report = async (call: typeof owner.call, query: string) => {
+        const res = await call('get', `/admin/reports/stock?${query}`);
+        expect(res).toMatchObject({ status: 200 });
+        return res.data;
+      };
+      const week = `from=${addDays(today, -6)}&to=${today}`;
+      const all = await report(owner.call, week);
+      const row = (key: string, of = all) =>
+        of.rows.find((each: any) => each.key === key);
+      // 16 left, 4 sold in 7 days.
+      expect(row(known)).toMatchObject({
+        inStock: 16,
+        value: 16 * 60_000,
+        sold: 4,
+        daysLeft: 28,
+      });
+      expect(row(unknown)).toMatchObject({
+        inStock: 8,
+        value: null,
+        sold: 0,
+        daysLeft: null,
+      });
+      expect(all.totals.unknownCost).toBeGreaterThan(0);
+      const { data: stock } = await owner.call(
+        'get',
+        `/admin/stock?q=${known}`,
+      );
+      expect(
+        stock.items.reduce((sum: number, { qty }: any) => sum + qty, 0),
+      ).toBe(16);
+      // Days to come sold nothing yet: they don't make it last longer.
+      const ahead = await report(
+        owner.call,
+        `from=${addDays(today, -6)}&to=${addDays(today, 7)}`,
+      );
+      expect(row(known, ahead).daysLeft).toBe(28);
+
+      const shirts = await report(owner.call, `${week}&categoryId=men/topwear`);
+      expect(row(known, shirts)).toBeDefined();
+      expect(row(unknown, shirts)).toBeUndefined();
+      const one = await report(owner.call, `${week}&productId=${known}`);
+      expect(one.rows).toMatchObject([
+        {
+          key: `${known}-white-M`,
+          colour: 'white',
+          size: 'M',
+          inStock: 6,
+          sold: 4,
+          daysLeft: 10,
+        },
+        {
+          key: `${known}-white-L`,
+          colour: 'white',
+          size: 'L',
+          inStock: 10,
+          sold: 0,
+          daysLeft: null,
+        },
+      ]);
+      expect(one.totals).toEqual({
+        inStock: 16,
+        value: 16 * 60_000,
+        sold: 4,
+        unknownCost: 0,
+      });
+      for (const wrong of ['categoryId=men/new', 'productId=prd_nothing'])
+        expect(
+          (await owner.call('get', `/admin/reports/stock?${week}&${wrong}`))
+            .status,
+        ).toBe(422);
+
+      const manager = await shop.signIn('orderManager');
+      const theirs = await report(manager.call, week);
+      expect(row(known, theirs)).not.toHaveProperty('value');
+      expect(theirs.totals).not.toHaveProperty('value');
+      expect(theirs.totals).not.toHaveProperty('unknownCost');
+    });
+
     it('counts the same sales as the dashboard, in every report', async () => {
       const id = await shop.addProduct(20, { cost: 60_000 });
       const made = await shop.order(admin.call, [
@@ -377,6 +539,33 @@ describe('Stock, reports and work (e2e)', () => {
       expect(await has(admin)).toBe(true);
       expect(await has(support)).toBe(false);
     });
+  });
+
+  it('names an own role in the activity log', async () => {
+    const own = await shop.prisma.customRole.create({
+      data: {
+        id: `rol_${randomUUID().slice(0, 8)}`,
+        name: `Packers ${shop.run}`,
+        permissions: ['orders.view'],
+      },
+    });
+    const { id } = await shop.signIn('support');
+    const saved = await owner.call('patch', `/admin/staff/${id}`, {
+      name: 'Somebody',
+      role: own.id,
+      active: true,
+      version: 1,
+    });
+    expect(saved.status).toBe(200);
+    const { data } = await owner.call(
+      'get',
+      `/admin/audit?entity=staff&entityId=${id}`,
+    );
+    expect(data.items[0].changes).toEqual([
+      { field: 'role', before: 'support', after: own.name },
+      // Whose name it was stays out.
+      { field: 'name', before: null, after: null },
+    ]);
   });
 
   it('keeps message templates, with the known words only', async () => {

@@ -82,15 +82,16 @@ export function paidForItems(
   order: Pick<OrderForReturn, 'lines' | 'discount' | 'discountInfo'>,
   items: Pick<ReturnLine, 'orderLineId' | 'qty'>[],
 ): number[] {
-  // Who has the discount: a code may leave sale items out.
-  const discounted = order.lines.filter(
-    ({ onSale }) => !onSale || !order.discountInfo?.excludeSaleItems,
-  );
-  const base = priceOf(discounted);
+  // Kept with the order: staff may have made something else of the code since. An older order
+  // doesn't have it, but its code was for the whole shop, with or without what was on sale.
+  const isDiscounted = ({ discounted, onSale }: OrderLine) =>
+    discounted ?? !(onSale && order.discountInfo?.excludeSaleItems);
+  const base = priceOf(order.lines.filter(isDiscounted));
   const share = base > 0 ? Math.min(1, order.discount / base) : 0;
   return items.map(({ orderLineId, qty }) => {
     const line = order.lines.find((entry) => entry.id === orderLineId);
-    return !line || line.onSale ? 0 : line.unitPrice * qty * (1 - share);
+    if (!line || line.onSale) return 0;
+    return line.unitPrice * qty * (isDiscounted(line) ? 1 - share : 1);
   });
 }
 

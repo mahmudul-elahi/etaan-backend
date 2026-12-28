@@ -31,6 +31,15 @@ type Use = {
   label: string;
 };
 
+/** The console knows three kinds of use. An order's photo isn't one: the list leaves it out. */
+const SHOWN_AS = new Map<string, Use['type']>([
+  ['product', 'product'],
+  ['category', 'category'],
+  ['content', 'content'],
+  ['discount', 'content'],
+  ['flashSale', 'content'],
+]);
+
 /** Photos of products, categories and pages. Files of the media library's own API aren't here. */
 const UPLOADED = {
   name: { startsWith: 'med_' },
@@ -154,7 +163,7 @@ export class PhotoLibraryService {
       usages.flatMap(({ entityType, entityId }) =>
         entityType === type ? [entityId] : [],
       );
-    const [products, categories] = await Promise.all([
+    const [products, categories, codes, sales] = await Promise.all([
       this.prisma.product.findMany({
         where: { id: { in: idsOf('product') } },
         select: { id: true, name: true },
@@ -163,25 +172,36 @@ export class PhotoLibraryService {
         where: { path: { in: idsOf('category') } },
         select: { path: true, name: true },
       }),
+      this.prisma.discount.findMany({
+        where: { id: { in: idsOf('discount') } },
+        select: { id: true, code: true },
+      }),
+      this.prisma.flashSale.findMany({
+        where: { id: { in: idsOf('flashSale') } },
+        select: { id: true, title: true },
+      }),
     ]);
-    const labels = {
-      product: new Map(products.map(({ id, name }) => [id, name])),
-      category: new Map(categories.map(({ path, name }) => [path, name])),
-      content: new Map([['home', 'Home page']]),
-    };
+    const labels = new Map([
+      ['content home', 'Home page'],
+      ['content store', 'Shop logo'],
+      ...products.map(({ id, name }) => [`product ${id}`, name] as const),
+      ...categories.map(
+        ({ path, name }) => [`category ${path}`, name] as const,
+      ),
+      ...codes.map(
+        ({ id, code }) => [`discount ${id}`, `Coupon ${code}`] as const,
+      ),
+      ...sales.map(
+        ({ id, title }) => [`flashSale ${id}`, `Flash sale ${title}`] as const,
+      ),
+    ]);
     return (fileId: string): Use[] =>
-      usages.flatMap(({ mediaFileId, entityType, entityId }) =>
-        mediaFileId === fileId && entityType in labels
-          ? [
-              {
-                type: entityType as Use['type'],
-                id: entityId,
-                label:
-                  labels[entityType as Use['type']].get(entityId) ?? entityId,
-              },
-            ]
-          : [],
-      );
+      usages.flatMap(({ mediaFileId, entityType, entityId }) => {
+        const type = SHOWN_AS.get(entityType);
+        if (mediaFileId !== fileId || !type) return [];
+        const label = labels.get(`${entityType} ${entityId}`) ?? entityId;
+        return [{ type, id: entityId, label }];
+      });
   }
 
   /** What products and categories say these photos show. */

@@ -10,8 +10,6 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
 import type { Catalog } from '../catalog/catalog.types.js';
 import { categoryTile } from '../catalog/category-tree.js';
-import { mediaIdOf } from '../catalog/product-facts.js';
-import { toFileId } from '../media/media-id.js';
 import { recordMediaUse } from '../media/media-use.js';
 import {
   AuditService,
@@ -26,9 +24,9 @@ import {
   categoriesIn,
   collectionsIn,
   picturesIn,
-  type Picture,
   type StoredTile,
 } from './home-sections.js';
+import { mediaIdsOf, usePictures } from './pictures.js';
 
 type Tx = Prisma.TransactionClient;
 type InputTile = Extract<
@@ -69,7 +67,7 @@ export class HomeEditorService {
       await recordMediaUse(
         tx,
         { entityType: 'content', entityId: 'home', field: 'home' },
-        picturesIn(after).flatMap(({ src }) => mediaIdOf(src) ?? []),
+        mediaIdsOf(picturesIn(after)),
       );
       const summary = (list: Section[]) => ({
         sections: list.map((section) => {
@@ -149,7 +147,7 @@ export class HomeEditorService {
       where: { id: { in: wanted }, deletedAt: null },
     });
     if (found !== wanted.length) throw badChoice('sections');
-    await usePictures(tx, picturesIn(sections));
+    await usePictures(tx, picturesIn(sections), 'sections');
     return sections;
   }
 }
@@ -163,36 +161,4 @@ function asStored(catalog: Catalog, tile: InputTile, now: Date): StoredTile {
     automatic.image.src === tile.image.src
     ? { category: path }
     : tile;
-}
-
-/**
- * Pictures are uploads of ours, or ones the storefront ships ("/mock/…"): never from elsewhere.
- * An upload is kept by its id, with the size it really has.
- */
-async function usePictures(tx: Tx, pictures: Picture[]): Promise<void> {
-  const uploads = pictures.map(({ src }) => mediaIdOf(src));
-  const files = await tx.mediaFile.findMany({
-    where: {
-      id: { in: uploads.flatMap((id) => (id ? (toFileId(id) ?? []) : [])) },
-      kind: 'IMAGE',
-      status: 'READY',
-    },
-    select: { id: true, width: true, height: true },
-  });
-  pictures.forEach((picture, index) => {
-    const mediaId = uploads[index];
-    if (!mediaId) {
-      if (
-        !/^\/(?!media\/)[\w./-]+$/.test(picture.src) ||
-        picture.src.includes('//')
-      )
-        throw badChoice('sections');
-      return;
-    }
-    const file = files.find(({ id }) => id === toFileId(mediaId));
-    if (!file?.width || !file.height) throw badChoice('sections');
-    picture.src = `/media/${mediaId}`;
-    picture.width = file.width;
-    picture.height = file.height;
-  });
 }

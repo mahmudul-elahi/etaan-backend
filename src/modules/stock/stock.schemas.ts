@@ -53,6 +53,44 @@ export const stockCountSchema = z.object({
   note: multiline(0, 500),
 });
 
+/** Why staff change the stock by hand. A mistake is put right with another change. */
+export const ADJUST_REASONS = [
+  'damaged',
+  'lost',
+  'found',
+  'gift',
+  'other',
+] as const satisfies StockReason[];
+export const stockAdjustSchema = z
+  .object({
+    lines: z
+      .array(
+        z
+          .object({
+            skuId: id,
+            /** What the page showed. */
+            expected: z.int().min(0).max(1_000_000),
+            /** Pieces that came or went. */
+            change: z
+              .int()
+              .min(-10_000)
+              .max(10_000)
+              .refine((change) => change !== 0),
+          })
+          .refine(({ expected, change }) => expected + change >= 0, {
+            path: ['change'],
+          }),
+      )
+      .min(1)
+      .max(200)
+      .refine(skusOnce),
+    reason: z.enum(ADJUST_REASONS),
+    note: multiline(0, 500),
+  })
+  .refine(({ reason, note }) => reason !== 'other' || note !== '', {
+    path: ['note'],
+  });
+
 const supplierFields = {
   name: line(1, 100),
   phone: line(0, 25),
@@ -115,6 +153,7 @@ export const purchaseUpdateSchema = z
 export type StockList = z.output<typeof stockListSchema>;
 export type StockHistory = z.output<typeof stockHistorySchema>;
 export type StockCount = z.output<typeof stockCountSchema>;
+export type StockAdjust = z.output<typeof stockAdjustSchema>;
 export type SupplierList = z.output<typeof supplierListSchema>;
 export type SupplierCreate = z.output<typeof supplierCreateSchema>;
 export type SupplierUpdate = z.output<typeof supplierUpdateSchema>;

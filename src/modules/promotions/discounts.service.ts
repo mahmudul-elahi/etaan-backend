@@ -4,27 +4,54 @@ import { PrismaService } from '../../core/database/prisma.service.js';
 import { holds, pageOfAll, sortRows } from '../../core/store-api/list-query.js';
 import { newId } from '../../core/store-api/new-id.js';
 import {
+  badChoice,
   conflict,
   notFound,
   versionConflict,
 } from '../../core/store-api/store-error.js';
 import type { Discount, Prisma } from '../../generated/prisma/client.js';
+import { isChoice } from '../catalog/category-tree.js';
 import { money } from '../catalog/product-facts.js';
+import {
+  bannerColumn,
+  codeBannerSchema,
+  mediaIdsOf,
+  picturesOf,
+  shownBanner,
+  usePictures,
+} from '../content/pictures.js';
 import { ItemKinds } from '../items/item-kinds.js';
+import { recordMediaUse } from '../media/media-use.js';
 import {
   AuditService,
   changedFields,
   type Actor,
 } from '../staff/audit.service.js';
-import { countUses, discountStatus } from './discount-rules.js';
+import { takaText } from '../staff/audit-text.js';
+import { countUses, discountStatus, scopeRows } from './discount-rules.js';
 import {
   CODE_MAX,
   type DiscountCreate,
   type DiscountList,
   type DiscountUpdate,
+  type Scope,
 } from './promotion.schemas.js';
 
 type Tx = Prisma.TransactionClient;
+
+/** A code with the names of what it is for. */
+const fullCode = {
+  products: {
+    where: { product: { deletedAt: null } },
+    select: { productId: true, product: { select: { name: true } } },
+    orderBy: { product: { seq: 'asc' } },
+  },
+  categories: {
+    select: { categoryPath: true },
+    orderBy: [{ category: { position: 'asc' } }, { categoryPath: 'asc' }],
+  },
+} satisfies Prisma.DiscountInclude;
+type FullCode = Prisma.DiscountGetPayload<{ include: typeof fullCode }>;
 
 /** Orders that use a code, without the cancelled ones: those gave their use back. */
 interface Use {
@@ -45,13 +72,52 @@ const AUDITED = [
   'perPhoneLimit',
   'excludeSaleItems',
   'active',
+  'scope',
+  'banner',
 ] as const;
 
-const auditView = (discount: Discount) => ({
-  ...discount,
-  startsAt: discount.startsAt.toISOString(),
-  endsAt: discount.endsAt?.toISOString() ?? null,
-});
+const bannerOf = ({ banner }: Pick<Discount, 'banner'>) =>
+  shownBanner(codeBannerSchema, banner);
+
+const scopeOf = ({ scope: type, products, categories }: FullCode) => {
+  switch (type) {
+    case 'all':
+      return { type, ids: [] };
+    case 'products':
+      return {
+        type,
+        ids: products.map(({ productId }) => productId),
+        products: products.map(({ productId, product }) => ({
+          productId,
+          name: product.name,
+        })),
+      };
+    case 'categories':
+      return { type, ids: categories.map(({ categoryPath }) => categoryPath) };
+  }
+};
+
+/** The number alone doesn't say what it is: percent or an amount. */
+const valueText = ({ kind, value }: Discount) => {
+  if (kind === 'percent') return `${value}%`;
+  return kind === 'amount' ? takaText(value) : null;
+};
+
+const auditView = (discount: FullCode) => {
+  const { type, ids, products } = scopeOf(discount);
+  const banner = bannerOf(discount);
+  return {
+    ...discount,
+    value: valueText(discount),
+    startsAt: discount.startsAt.toISOString(),
+    endsAt: discount.endsAt?.toISOString() ?? null,
+    scope: [type, ...(products?.map(({ name }) => name) ?? ids)],
+    banner: banner && [
+      banner.href,
+      ...picturesOf(banner).map(({ src }) => src),
+    ],
+  };
+};
 
 const asEntity = ({ id, code }: Discount) => ({
   type: 'discount',
@@ -59,7 +125,7 @@ const asEntity = ({ id, code }: Discount) => ({
   label: code,
 });
 
-const toAnswer = (discount: Discount, { used, given }: Use, now: Date) => ({
+const toAnswer = (discount: FullCode, { used, given }: Use, now: Date) => ({
   id: discount.id,
   version: discount.version,
   status: discountStatus(discount, now),
@@ -74,6 +140,8 @@ const toAnswer = (discount: Discount, { used, given }: Use, now: Date) => ({
   perPhoneLimit: discount.perPhoneLimit,
   excludeSaleItems: discount.excludeSaleItems,
   active: discount.active,
+  scope: scopeOf(discount),
+  banner: bannerOf(discount),
   used,
   givenAway: money(given),
 });
@@ -96,12 +164,30 @@ export class DiscountsService {
       table: (tx) => tx.discount,
       nameOf: ({ code }) => code,
       activeAs: (active) => ({ active }),
-      copy: async (tx, { id: _id, createdAt: _at, version: _v, ...source }) => {
-        const code = await freeCopyCode(tx, source.code);
-        return tx.discount.create({
-          data: { ...source, id: newId('dsc'), code, active: false },
+      copy: async (
+        tx,
+        { id: sourceId, createdAt: _at, version: _v, ...source },
+      ) => {
+        const { products, categories } = await tx.discount.findUniqueOrThrow({
+          where: { id: sourceId },
+          include: scopeRows,
         });
+        const banner = bannerOf(source);
+        const copy = await tx.discount.create({
+          data: {
+            ...source,
+            id: newId('dsc'),
+            code: await freeCopyCode(tx, source.code),
+            active: false,
+            banner: bannerColumn(banner),
+            products: { create: products },
+            categories: { create: categories },
+          },
+        });
+        await recordPictures(tx, copy.id, banner);
+        return copy;
       },
+      onPurge: (tx, { id }) => recordPictures(tx, id, null),
       assertDeletable: async (tx, { id }) => {
         if ((await countUses(tx, id)) > 0) throw alreadyUsed();
       },
@@ -117,6 +203,7 @@ export class DiscountsService {
     const [discounts, uses] = await Promise.all([
       this.prisma.discount.findMany({
         where: { deletedAt: null },
+        include: fullCode,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
       this.uses(),
@@ -149,13 +236,24 @@ export class DiscountsService {
     return toAnswer(discount, uses.get(id) ?? UNUSED, new Date());
   }
 
-  async create(input: DiscountCreate, actor: Actor) {
+  async create({ scope, banner, ...input }: DiscountCreate, actor: Actor) {
     const { id } = await this.prisma.$transaction(async (tx) => {
       await oneAtATime(tx, 'discounts');
       if (await isTaken(tx, input.code)) throw codeTaken();
+      assertFits(input.kind, scope.type);
+      const chosen = await chosenIn(tx, scope);
+      await usePictures(tx, picturesOf(banner), 'banner');
       const created = await tx.discount.create({
-        data: { id: newId('dsc'), ...input },
+        data: {
+          id: newId('dsc'),
+          ...input,
+          scope: scope.type,
+          banner: bannerColumn(banner),
+          products: { create: chosen.products },
+          categories: { create: chosen.categories },
+        },
       });
+      await recordPictures(tx, created.id, banner);
       await this.audit.write(tx, actor, {
         action: 'created',
         entity: asEntity(created),
@@ -168,7 +266,7 @@ export class DiscountsService {
   /** Whoever used the code was promised what it says: that part stays as it is. */
   async update(
     id: string,
-    { version, ...input }: DiscountUpdate,
+    { version, scope, banner, ...input }: DiscountUpdate,
     actor: Actor,
   ) {
     await this.prisma.$transaction(async (tx) => {
@@ -185,10 +283,32 @@ export class DiscountsService {
           'A used code keeps its name, kind and value.',
         );
       if (await isTaken(tx, input.code, id)) throw codeTaken();
+      assertFits(input.kind, scope?.type ?? before.scope);
+      const chosen = scope && (await chosenIn(tx, scope));
+      await usePictures(tx, picturesOf(banner), 'banner');
+      // A product in the bin isn't shown to staff: it stays, for when it comes back.
+      if (chosen)
+        await tx.discountProduct.deleteMany({
+          where: {
+            discountId: id,
+            ...(scope.type === 'products' && { product: { deletedAt: null } }),
+          },
+        });
       const after = await tx.discount.update({
         where: { id },
-        data: { ...input, version: { increment: 1 } },
+        data: {
+          ...input,
+          version: { increment: 1 },
+          banner: bannerColumn(banner),
+          ...(chosen && {
+            scope: scope.type,
+            products: { create: chosen.products },
+            categories: { deleteMany: {}, create: chosen.categories },
+          }),
+        },
+        include: fullCode,
       });
+      if (banner !== undefined) await recordPictures(tx, id, banner);
       await this.audit.write(tx, actor, {
         action: 'updated',
         entity: asEntity(after),
@@ -239,8 +359,52 @@ export class DiscountsService {
 const alreadyUsed = () =>
   conflict('ALREADY_USED', 'A used code can only be switched off.');
 
-async function load(db: Tx, id: string): Promise<Discount> {
-  const discount = await db.discount.findUnique({ where: { id } });
+/** Free delivery is for an order, not for items. */
+function assertFits(kind: Discount['kind'], scope: Discount['scope']): void {
+  if (kind === 'free_delivery' && scope !== 'all') throw badChoice('scope');
+}
+
+/** The rows of what staff chose. Products and categories the shop has: nothing else is saved. */
+async function chosenIn(tx: Tx, { type, ids }: Scope) {
+  const products =
+    type === 'products'
+      ? await tx.product.findMany({
+          where: { id: { in: ids }, deletedAt: null },
+          select: { id: true },
+        })
+      : [];
+  const categories =
+    type === 'categories'
+      ? await tx.category.findMany({ where: { path: { in: ids } } })
+      : [];
+  if (
+    products.length + categories.length !== ids.length ||
+    !categories.every(isChoice)
+  )
+    throw badChoice('scope');
+  return {
+    products: products.map(({ id }) => ({ productId: id })),
+    categories: categories.map(({ path }) => ({ categoryPath: path })),
+  };
+}
+
+/** So nobody deletes them from the photo library while the code has them. */
+const recordPictures = (
+  tx: Tx,
+  id: string,
+  banner: Parameters<typeof picturesOf>[0],
+) =>
+  recordMediaUse(
+    tx,
+    { entityType: 'discount', entityId: id, field: 'banner' },
+    mediaIdsOf(picturesOf(banner)),
+  );
+
+async function load(db: Tx, id: string): Promise<FullCode> {
+  const discount = await db.discount.findUnique({
+    where: { id },
+    include: fullCode,
+  });
   if (!discount || discount.deletedAt)
     throw notFound('This discount does not exist.');
   return discount;

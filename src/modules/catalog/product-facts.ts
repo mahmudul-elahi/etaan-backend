@@ -111,8 +111,11 @@ export function photoUrl(photo: { mediaId: string; src: string | null }) {
   const { MEDIA_PUBLIC_URL: host } = env();
   return fileId && host.startsWith('https://')
     ? `${host}/${photoKey(fileId)}`
-    : `${PROXY_PATH}/${photo.mediaId}`;
+    : proxyUrl(photo.mediaId);
 }
+
+/** Through the storefront's server, whatever type it is: for the logo and the tab icon. */
+export const proxyUrl = (mediaId: string) => `${PROXY_PATH}/${mediaId}`;
 
 /** The other way round: the upload behind an address of ours; null when it isn't one. */
 export function mediaIdOf(src: string): string | null {
@@ -125,8 +128,17 @@ export function mediaIdOf(src: string): string | null {
     : null;
 }
 
-/** Where a product photo is on the storage disk. */
-export const photoKey = (fileId: string) => `${FILES_PREFIX}${fileId}.webp`;
+/** Photos are WebP; the shop's logo and tab icon can be PNG. */
+const ENDINGS = { 'image/webp': 'webp', 'image/png': 'png' } as const;
+export type PhotoType = keyof typeof ENDINGS;
+export const PHOTO_TYPES = Object.keys(ENDINGS) as PhotoType[];
+export const isPhotoType = (type: string): type is PhotoType =>
+  Object.hasOwn(ENDINGS, type);
+export const endingOf = (type: PhotoType) => ENDINGS[type];
+
+/** Where a photo is on the storage disk. */
+export const photoKey = (fileId: string, type: PhotoType = 'image/webp') =>
+  `${FILES_PREFIX}${fileId}.${ENDINGS[type]}`;
 
 /** What the shop needs of a photo. */
 export type Photo = Pick<
