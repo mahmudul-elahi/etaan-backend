@@ -1,0 +1,36 @@
+// Videos in the banners of the home page (src/modules/videos).
+
+enum VideoStatus {
+  /// Its pieces are arriving. Nobody but the uploader knows of it yet.
+  uploading
+  processing
+  ready
+  failed
+}
+
+enum VideoProblem {
+  notVideo
+  tooLong
+  failed
+}
+
+/// A video staff uploaded, and the two versions made of it.
+model Video {
+  id          String        @id
+  status      VideoStatus   @default(uploading)
+  /// Only with `failed`.
+  problem     VideoProblem?
+  /// Of the uploaded file.
+  bytes       Int
+  /// How often its conversion was started.
+  tries       Int           @default(0)
+  /// For wide screens: its files and its first picture (videos/video-files.ts). Set when `ready`.
+  desktop     Json?
+  /// For phones.
+  mobile      Json?
+  createdAt   DateTime      @default(now())
+  /// Null while the saved home page has it. Deleted for good 7 days later.
+  unusedSince DateTime?     @default(now())
+
+  @@index([status])
+}

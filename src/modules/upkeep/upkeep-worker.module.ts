@@ -8,6 +8,7 @@ import { MediaModule } from '../media/media.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { OrdersModule } from '../orders/orders.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
+import { VideosModule } from '../videos/videos.module.js';
 import { UPKEEP_QUEUE, UpkeepProcessor } from './upkeep.processor.js';
 import { UpkeepService } from './upkeep.service.js';
 
@@ -23,6 +24,7 @@ import { UpkeepService } from './upkeep.service.js';
     NotificationsModule,
     OrdersModule,
     TasksModule,
+    VideosModule,
   ],
   providers: [UpkeepService, UpkeepProcessor],
 })

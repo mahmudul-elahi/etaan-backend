@@ -13,6 +13,7 @@ import { MEDIA_DISK, PENDING_PREFIX } from '../media/media-storage.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { OrderMessagesService } from '../orders/order-messages.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
+import { VideosService } from '../videos/videos.service.js';
 
 const MINUTE = 60_000;
 
@@ -38,6 +39,7 @@ export class UpkeepService {
     private readonly items: ItemsService,
     private readonly notifications: NotificationsService,
     @InjectDisk(MEDIA_DISK) private readonly disk: StorageDisk,
+    private readonly videos: VideosService,
   ) {}
 
   /** Order messages the queue lost: Redis was down, or a server stopped in the middle. */
@@ -74,6 +76,7 @@ export class UpkeepService {
       this.unfinished.tellStaff(),
       this.tasks.remind(),
       this.expenses.addDue(),
+      this.videos.startWaiting(),
     ]);
     const failed = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason as Error] : [],
@@ -111,6 +114,11 @@ export class UpkeepService {
         ],
       },
     });
+  }
+
+  /** Uploads nobody finished for a day, and videos the home page hasn't had for a week. */
+  async removeOldVideos(): Promise<void> {
+    await this.videos.removeOld();
   }
 
   /**

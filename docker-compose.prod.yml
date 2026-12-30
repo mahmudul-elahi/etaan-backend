@@ -52,6 +52,9 @@ services:
     environment:
       <<: *app-environment
     command: ['node', 'dist/worker.js']
+    # Converting a video takes all the processor it can get. An eighth of the usual share: whatever
+    # else runs on this server goes first (`nice` counts only inside a container).
+    cpu_shares: 128
     stop_grace_period: 60s
     depends_on:
       api:

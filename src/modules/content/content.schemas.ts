@@ -10,6 +10,13 @@ const image = z.object({
   width: z.int().positive(),
   height: z.int().positive(),
 });
+/** One for wide screens and one for phones, or a video in their place. */
+const banner = {
+  desktopImage: image.nullable(),
+  mobileImage: image.nullable(),
+  video: z.object({ videoId: z.string(), alt: z.string() }).nullish(),
+  href: path,
+};
 const productQuery = z.object({
   /** Left out: the whole shop. */
   category: z.string().optional(),
@@ -33,18 +40,14 @@ const sectionSchema = z.discriminatedUnion('type', [
   z.object({
     ...placed,
     type: z.literal('heroBanner'),
-    desktopImage: image,
-    mobileImage: image,
-    href: path,
+    ...banner,
     title: z.string(),
     ctaLabel: z.string(),
   }),
   z.object({
     ...placed,
     type: z.literal('promoBanner'),
-    desktopImage: image,
-    mobileImage: image,
-    href: path,
+    ...banner,
   }),
   z.object({
     ...placed,

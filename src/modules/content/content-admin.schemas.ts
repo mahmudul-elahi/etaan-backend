@@ -7,9 +7,10 @@ import {
   version,
 } from '../../core/store-api/fields.js';
 import { slugSchema } from '../../core/store-api/slug.js';
+import { VIDEO_ID } from '../videos/video-files.js';
 import { shopPath, textHref } from './links.js';
 import { menuValueSchema } from './menu.js';
-import { bannerPictures, pictureSchema } from './pictures.js';
+import { pictureSchema } from './pictures.js';
 
 // ---- Home page and announcement ----
 
@@ -38,7 +39,17 @@ const placed = {
   id: id.nullish(),
   hidden: z.boolean().default(false),
 };
-const banner = { ...bannerPictures, href: shopPath };
+const banner = {
+  /** Null: the first picture of the video. */
+  desktopImage: pictureSchema.nullable(),
+  mobileImage: pictureSchema.nullable(),
+  /** Left out: the one it has stays. */
+  video: z
+    .object({ videoId: z.string().regex(VIDEO_ID), alt: line(1, 200) })
+    .nullable()
+    .optional(),
+  href: shopPath,
+};
 
 const homeSection = z.discriminatedUnion('type', [
   z.object({

@@ -47,6 +47,7 @@ import { ReturnsModule } from './modules/returns/returns.module.js';
 import { StaffModule } from './modules/staff/staff.module.js';
 import { StockModule } from './modules/stock/stock.module.js';
 import { TasksModule } from './modules/tasks/tasks.module.js';
+import { VideosModule } from './modules/videos/videos.module.js';
 import { StoreAuthModule } from './modules/store-auth/store-auth.module.js';
 import { ObserveModule } from './core/config/observe.js';
 
@@ -152,6 +153,7 @@ import { ObserveModule } from './core/config/observe.js';
     StoreAuthModule,
     CatalogModule,
     ContentModule,
+    VideosModule,
     CartModule,
     CheckoutModule,
     OrdersModule,

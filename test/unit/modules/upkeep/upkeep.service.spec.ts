@@ -25,6 +25,7 @@ describe('UpkeepService', () => {
       none,
       none,
       disk as never,
+      none,
     );
     await upkeep.removeUnconfirmedUploads();
     expect(disk.list).toHaveBeenCalledWith({ prefix: 'pending/' });

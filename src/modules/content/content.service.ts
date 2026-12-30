@@ -4,8 +4,10 @@ import { notFound } from '../../core/store-api/store-error.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { CatalogStore } from '../catalog/catalog.store.js';
 import { money, type Audience } from '../catalog/product-facts.js';
+import { videosById } from '../videos/video-use.js';
+import type { Section } from './content.schemas.js';
 import { FIXED_SLUGS } from './fixed-pages.js';
-import { shopSections } from './home-sections.js';
+import { shopSections, videosIn } from './home-sections.js';
 import { MenuService } from './menu.service.js';
 import { codeBannerSchema, saleBannerSchema, shownBanner } from './pictures.js';
 import { ShopSettingsService } from './shop-settings.service.js';
@@ -29,21 +31,21 @@ export class ContentService {
   }
 
   async home() {
-    const [catalog, sections] = await Promise.all([
-      this.catalog.read(),
-      this.settings.find('home'),
-    ]);
-    return { sections: shopSections(catalog, sections ?? [], new Date()) };
+    return this.shown((await this.settings.find('home')) ?? []);
   }
 
   /** What /c/men, /c/women and /c/juniors show above their products. */
   async landing(audience: Audience) {
-    const [catalog, landing] = await Promise.all([
+    const landing = await this.settings.find('landing');
+    return this.shown(landing?.[audience] ?? []);
+  }
+
+  private async shown(sections: Section[]) {
+    const [catalog, videos] = await Promise.all([
       this.catalog.read(),
-      this.settings.find('landing'),
+      videosById(this.prisma, videosIn(sections)),
     ]);
-    const sections = landing?.[audience] ?? [];
-    return { sections: shopSections(catalog, sections, new Date()) };
+    return { sections: shopSections(catalog, sections, videos, new Date()) };
   }
 
   /** The pages staff added and show; the shop knows the fixed ones. */

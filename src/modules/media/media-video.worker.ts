@@ -5,15 +5,12 @@ import type { Job } from 'bullmq';
 import type { Env } from '../../core/config/env.validation.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { MediaStatus } from '../../generated/prisma/enums.js';
-import {
-  MEDIA_QUEUE,
-  MediaQueue,
-  PROCESS_VIDEO_JOB,
-  type ProcessVideoJob,
-} from './media-queue.js';
+import { VideoConverter } from '../videos/video-converter.service.js';
+import { VideosService } from '../videos/videos.service.js';
+import { MEDIA_QUEUE, MediaQueue, type MediaJob } from './media-queue.js';
 import { VideoProcessor } from './video-processor.service.js';
 
-/** Runs the `media` queue's jobs: video and audio processing. */
+/** Runs the `media` queue's jobs: videos and audio of the media library, and videos for the home page. */
 @Processor(MEDIA_QUEUE)
 export class MediaVideoWorker
   extends WorkerHost
@@ -22,7 +19,9 @@ export class MediaVideoWorker
   private readonly logger = new Logger(MediaVideoWorker.name);
 
   constructor(
-    private readonly videos: VideoProcessor,
+    private readonly library: VideoProcessor,
+    private readonly videos: VideosService,
+    private readonly converter: VideoConverter,
     private readonly queue: MediaQueue,
     private readonly prisma: PrismaService,
     private readonly config: ConfigService<Env, true>,
@@ -41,21 +40,22 @@ export class MediaVideoWorker
       select: { id: true },
     });
     for (const { id } of pending) await this.queue.processVideo(id);
+    await this.videos.startWaiting();
   }
 
-  async process(job: Job<ProcessVideoJob>): Promise<void> {
-    if (job.name !== PROCESS_VIDEO_JOB)
-      throw new Error(`Unknown media job: ${job.name}`);
-    await this.videos.process(job.data.fileId);
+  async process({ data }: Job<MediaJob>): Promise<void> {
+    if ('videoId' in data) await this.converter.convert(data.videoId);
+    else await this.library.process(data.fileId);
   }
 
   @OnWorkerEvent('failed')
-  async onFailed(job: Job<ProcessVideoJob> | undefined, error: Error) {
-    if (!job) return;
+  async onFailed(job: Job<MediaJob> | undefined, error: Error) {
+    // VideoConverter writes down itself what became of a video.
+    if (!job || 'videoId' in job.data) return;
     this.logger.error(
       `Processing media ${job.data.fileId} failed (attempt ${job.attemptsMade}): ${error.message}`,
     );
     if (job.attemptsMade >= (job.opts.attempts ?? 1))
-      await this.videos.markFailed(job.data.fileId);
+      await this.library.markFailed(job.data.fileId);
   }
 }

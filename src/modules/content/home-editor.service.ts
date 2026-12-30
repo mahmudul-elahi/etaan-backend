@@ -16,6 +16,7 @@ import {
   changedFields,
   type Actor,
 } from '../staff/audit.service.js';
+import { recordVideoUse, videosById } from '../videos/video-use.js';
 import { readSetting, writeSetting } from './admin-settings.service.js';
 import type { AnnouncementInput, HomeInput } from './content-admin.schemas.js';
 import type { Section } from './content.schemas.js';
@@ -23,7 +24,10 @@ import {
   adminSections,
   categoriesIn,
   collectionsIn,
+  idOf,
+  isBanner,
   picturesIn,
+  videosIn,
   type StoredTile,
 } from './home-sections.js';
 import { mediaIdsOf, usePictures } from './pictures.js';
@@ -50,7 +54,11 @@ export class HomeEditorService {
       this.catalog.read(),
       readSetting(this.prisma, 'home'),
     ]);
-    return { version, sections: adminSections(catalog, value, new Date()) };
+    const videos = await videosById(this.prisma, videosIn(value));
+    return {
+      version,
+      sections: adminSections(catalog, value, videos, new Date()),
+    };
   }
 
   /** The whole page, in its new order. */
@@ -62,17 +70,21 @@ export class HomeEditorService {
       await oneAtATime(tx, 'settings');
       const before = await readSetting(tx, 'home');
       if (before.version !== version) throw versionConflict('home page');
-      const after = await this.toStored(tx, catalog, sections);
+      const after = await this.toStored(tx, catalog, sections, before.value);
       await writeSetting(tx, 'home', after, version);
       await recordMediaUse(
         tx,
         { entityType: 'content', entityId: 'home', field: 'home' },
         mediaIdsOf(picturesIn(after)),
       );
+      // One that was deleted this moment.
+      if (!(await recordVideoUse(tx, videosIn(after))))
+        throw badChoice('sections');
       const summary = (list: Section[]) => ({
         sections: list.map((section) => {
           const title = 'title' in section ? ` ${section.title}` : '';
-          return `${section.type}${title}${section.hidden ? ' (hidden)' : ''}`;
+          const video = isBanner(section) && section.video ? ' (video)' : '';
+          return `${section.type}${title}${video}${section.hidden ? ' (hidden)' : ''}`;
         }),
       });
       await this.audit.write(tx, actor, {
@@ -127,10 +139,25 @@ export class HomeEditorService {
     tx: Tx,
     catalog: Catalog,
     input: HomeInput['sections'],
+    before: Section[],
   ): Promise<Section[]> {
     const now = new Date();
+    const videoBefore = new Map(
+      before.map((section, index) => [
+        idOf(section, index),
+        isBanner(section) ? section.video : null,
+      ]),
+    );
     const sections = input.map(({ id, ...section }): Section => {
       const base = { ...section, id: id ?? newId('sec') };
+      if (base.type === 'heroBanner' || base.type === 'promoBanner')
+        return {
+          ...base,
+          video:
+            base.video === undefined
+              ? (videoBefore.get(base.id) ?? null)
+              : base.video,
+        };
       return base.type === 'tileGrid'
         ? {
             ...base,
@@ -148,7 +175,23 @@ export class HomeEditorService {
     });
     if (found !== wanted.length) throw badChoice('sections');
     await usePictures(tx, picturesIn(sections), 'sections');
+    await assertBannersWork(tx, sections);
     return sections;
+  }
+}
+
+/** A banner has both pictures, or a video whose first pictures can stand in for them. */
+async function assertBannersWork(tx: Tx, sections: Section[]) {
+  const videos = await videosById(tx, videosIn(sections));
+  for (const [index, section] of sections.entries()) {
+    if (!isBanner(section)) continue;
+    if (section.video) {
+      if (!videos.has(section.video.videoId))
+        throw badChoice(`sections.${index}.video`);
+      continue;
+    }
+    for (const field of ['desktopImage', 'mobileImage'] as const)
+      if (!section[field]) throw badChoice(`sections.${index}.${field}`);
   }
 }
 

@@ -20,6 +20,7 @@ const TASKS = {
   messages: MINUTE,
   due: MINUTE,
   bags: 60 * MINUTE,
+  videos: 60 * MINUTE,
   photos: DAY,
   bin: DAY,
 };
@@ -66,6 +67,8 @@ export class UpkeepProcessor
         return this.upkeep.emptyBin();
       case 'bags':
         return this.upkeep.removeOldBags();
+      case 'videos':
+        return this.upkeep.removeOldVideos();
       case 'photos':
         return this.upkeep.removeUnconfirmedUploads();
     }

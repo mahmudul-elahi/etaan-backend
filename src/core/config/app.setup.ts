@@ -13,7 +13,7 @@ import { requestLogger } from '../http/request-logger.middleware.js';
 
 export const API_PREFIX = 'api';
 
-/** A photo of 3 MB as base64, and the JSON around it. */
+/** 3 MB as base64, a photo or a piece of a video, and the JSON around it. */
 const PHOTO_BODY_LIMIT = '4300kb';
 
 /**
@@ -32,12 +32,16 @@ export function configureApp(app: INestApplication): INestApplication {
   if (config.get('REQUEST_LOGGING', { infer: true })) app.use(requestLogger);
   app.use(browserRequests);
 
-  // Product photos arrive from the storefront's server as JSON, bigger than any other body may be (see PhotoUploadsService).
+  // Photos and pieces of videos arrive from the storefront's server as JSON, bigger than any other
+  // body may be (see PhotoUploadsService and VideosService).
   // Wrapped, because Nest leaves out its own JSON parser when it finds one by its name. Only the
   // storefront gets the bigger limit: this runs before StorefrontKeyGuard can refuse anyone.
   const photoBody = json({ limit: PHOTO_BODY_LIMIT });
   app.use(
-    `/${API_PREFIX}/admin/media/:id/upload`,
+    [
+      `/${API_PREFIX}/admin/media/:id/upload`,
+      `/${API_PREFIX}/admin/videos/:id/parts/:n`,
+    ],
     (req: Request, res: Response, next: NextFunction) =>
       isFromStorefront(req) ? photoBody(req, res, next) : next(),
   );

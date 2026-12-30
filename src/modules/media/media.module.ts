@@ -68,7 +68,13 @@ import { VideoProcessor } from './video-processor.service.js';
     MediaQueue,
     MediaUsageService,
   ],
-  // VideoProcessor and MediaQueue are for MediaWorkerModule.
-  exports: [MediaFilesService, MediaUsageService, VideoProcessor, MediaQueue],
+  // VideoProcessor is for MediaWorkerModule; MediaQueue also takes the home page's videos.
+  exports: [
+    ImageOptimizer,
+    MediaFilesService,
+    MediaQueue,
+    MediaUsageService,
+    VideoProcessor,
+  ],
 })
 export class MediaModule {}

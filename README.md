@@ -117,7 +117,7 @@ npm run staff -- list
 - **Messages** (SMS and email to the customer when an order is confirmed, shipped or cancelled; email to `SHOP_EMAILS` about a new one) are saved with the change they are about, in `OrderMessage`, and sent by the worker. One that fails never undoes the order; `status` and `error` say what became of it. An SMS that may have arrived is not sent again.
 - **Without `ALPHA_SMS_API_KEY`** a live server sends no SMS: customers hear by email if they gave one, and asking for a code by SMS answers 503 `OTP_UNAVAILABLE`.
 - **SMS budget:** `SMS_PER_DAY` caps codes and order messages together. `SHOP_EMAILS` hears when 80% are used.
-- **Scheduled tasks** run where workers run: sending messages the queue lost (every minute), whatever becomes due (planned products, monthly expenses, reminders; every minute), removing old bags and checkouts (hourly), photo uploads nobody confirmed after 7 days and what was in the bin for 30 days (daily). `UPKEEP_ENABLED=false` turns them off.
+- **Scheduled tasks** run where workers run: sending messages the queue lost (every minute), whatever becomes due (planned products, monthly expenses, reminders; every minute), removing old bags and checkouts (hourly), unfinished uploads and unused videos of the home page (hourly), photo uploads nobody confirmed after 7 days and what was in the bin for 30 days (daily). `UPKEEP_ENABLED=false` turns them off.
 
 ### The staff console
 
@@ -133,6 +133,17 @@ npm run staff -- list
 
 By default the browser sends a photo to the storefront (`/media/:id/upload` there), which passes it on (`PUT /api/admin/media/:id/upload`). The shop shows it from its own `/media/:id`, which reads `GET /api/media/:id`. With `MEDIA_DISK=s3` and `MEDIA_DIRECT_UPLOAD=true` the browser puts it in the bucket itself; that needs a bucket browsers reach over https, with CORS for `PUT` and `Content-Type` from the storefront's address (its `MEDIA_UPLOAD_ORIGIN`). When `MEDIA_PUBLIC_URL` is https, the shop shows photos straight from there (its `MEDIA_PUBLIC_ORIGIN`).
 
+### Videos on the home page
+
+Staff upload one file for a hero or promo banner; `src/modules/videos/` makes a wide and an upright version of it, each as AV1 and H.264. The pieces of an upload (`POST /api/admin/videos`, then `PUT …/parts/:n`, then `POST …/complete`) wait on the media disk, which the API and the worker share. What ffmpeg is told is in `video-recipe.ts`, with the reasons.
+
+- **One at a time**, in the `media` queue. The row in `Video` says how far it is, not the queue: whatever is `processing` is put in the queue again at every start of the worker and once a minute.
+- **Memory:** the worker container takes about 700 MB while it converts a 4K film. Don't give it less than 900 MB, and leave `MEDIA_VIDEO_CONCURRENCY` at 1.
+- **Processor:** `nice` counts only inside a container. That the shop goes first comes from `cpu_shares` in `docker-compose.prod.yml`.
+- **Disk:** a conversion needs up to 3 GB in the temporary folder for a while, and leaves at least 1 GB free. On a PC whose `/tmp` is in memory, point `TMPDIR` elsewhere for long films.
+- **Cleaning up** (hourly): uploads nobody finished after 24 hours, and videos no saved home page has had for 7 days. The original isn't kept.
+- The first pictures of a video are files of the media library that belong to it, so the staff's photo library leaves them out.
+
 ### In production
 
 The storefront calls this API in one of two ways:
@@ -146,7 +157,7 @@ After the first deployment, seed the shop once: `docker compose -f docker-compos
 
 A **test server** is the same deployment with its own `.env`: `NODE_ENV=development` (the seeder then adds the demo data), `STAFF_DEV_CODE` for the staff's second step, and no `ALPHA_SMS_API_KEY` or `SMTP_HOST`, so messages and their codes are printed to the log instead of sent: `docker compose -f docker-compose.prod.yml logs -f api worker`.
 
-[docs/FRONTEND-REPLY.md](docs/FRONTEND-REPLY.md) answers the storefront's handoff, and [docs/FRONTEND-FIXES.md](docs/FRONTEND-FIXES.md) lists what the storefront still needs, [docs/FRONTEND-ADMIN-CALLS.md](docs/FRONTEND-ADMIN-CALLS.md) goes with the calls of the staff console, and [docs/FRONTEND-2FA.md](docs/FRONTEND-2FA.md) covers staff sign-in without the code.
+[docs/FRONTEND-REPLY.md](docs/FRONTEND-REPLY.md) answers the storefront's handoff, and [docs/FRONTEND-FIXES.md](docs/FRONTEND-FIXES.md) lists what the storefront still needs, [docs/FRONTEND-ADMIN-CALLS.md](docs/FRONTEND-ADMIN-CALLS.md) goes with the calls of the staff console, and [docs/FRONTEND-2FA.md](docs/FRONTEND-2FA.md) covers staff sign-in without the code, and [docs/FRONTEND-VIDEOS.md](docs/FRONTEND-VIDEOS.md) answers the plan for videos on the home page.
 
 ## Run tests
 
