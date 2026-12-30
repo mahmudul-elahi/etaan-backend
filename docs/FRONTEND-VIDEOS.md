@@ -3,10 +3,20 @@
 **For:** the frontend developer. **From:** the Etaan backend. **Date:** 30 December 2026.
 
 This is the reply to "Etaan: videos in the home page banners". All four sections are built as you wrote them.
-**It is not live yet.** Please keep your part switched off until we tell you that it is.
+**It is live since 30 December 2026** (backend `b564e13`), and so is your version `94c5062`, with `bannerVideo` still off.
 
-We tested the calls, the files and the home page on our side. We could not test with your part, because it isn't on
-GitHub yet (`main` is at `58fea10`). Please push it, so we can run both together before you switch it on.
+We ran `94c5062` with `bannerVideo` on against this backend on a PC, in Chromium: a 6 MB film uploaded in the admin,
+prepared in about 30 seconds, saved in a "Banner without text" and played in the shop at computer and phone size. `Range`
+gave 206 and 416 through your website. No failed calls. Still open: a real iPhone HDR film, Safari, and the time a film
+takes on the live server.
+
+**To switch it on:** add `bannerVideo` to `ADMIN_MODULES`, which needs a new build of the website. From then on the
+fixed film of the big banner is gone until staff upload one, so have that film ready.
+
+**One fault to fix first:** `/media/video/{id}` hangs for up to a minute when the film doesn't exist; films that exist are
+fine. In `src/lib/api-handlers/media-video.ts`, `await answer.data?.cancel()` never finishes, probably because Next.js
+keeps a second copy of the answer. With `void answer.data?.cancel().catch(() => undefined);` instead, your version
+answered 404 in 3 ms.
 
 ## Your three questions
 
@@ -59,7 +69,7 @@ space is not a limit. We don't keep the original.
 
 ## Going live, and back
 
-- Your live version `b59ca89` keeps working with the new backend: it ignores the new field, and when it saves the home
+- The version before, `b59ca89`, also works with the new backend: it ignores the new field, and when it saves the home
   page without `video`, the saved video stays.
 - **Before you switch your part off again,** give every banner both pictures. `GET /admin/content/home` answers
   `desktopImage: null` where staff chose none, and `b59ca89` can't read that.
