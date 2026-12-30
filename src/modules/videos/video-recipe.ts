@@ -168,9 +168,10 @@ export function encodeArgs(
   output: string,
 ): string[] {
   const { level, crf, maxrate, bufsize } = H264[cut];
+  // libaom 3.6 can crash at its usual look-ahead of 35 pictures: a real film did it each time.
   const how =
     codec === 'av1'
-      ? '-c:v libaom-av1 -cpu-used 6 -row-mt 1 -crf 45 -b:v 0 -g 150'
+      ? '-c:v libaom-av1 -cpu-used 6 -row-mt 1 -crf 45 -b:v 0 -g 150 -lag-in-frames 19'
       : `-c:v libx264 -preset slow -profile:v high -level ${level} -refs 4 -g 120 -crf ${crf} -maxrate ${maxrate} -bufsize ${bufsize}`;
   return [
     '-threads',

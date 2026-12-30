@@ -9,7 +9,7 @@ import { VideosService } from '@src/modules/videos/videos.service.js';
 import { startConsole, type StaffConsole } from '../helpers/staff-console.js';
 
 // ConfigModule reads the environment when app.module is imported.
-const { storageRoot } = await vi.hoisted(async () => {
+const { storageRoot, noAv1 } = await vi.hoisted(async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
@@ -18,7 +18,19 @@ const { storageRoot } = await vi.hoisted(async () => {
   process.env.MEDIA_DISK = 'local';
   process.env.MEDIA_LOCAL_ROOT = storageRoot;
   process.env.MEDIA_PUBLIC_URL = '';
-  return { storageRoot };
+  // An ffmpeg whose AV1 encoder crashes while this file exists.
+  const noAv1 = path.join(storageRoot, 'no-av1');
+  const ffmpeg = path.join(storageRoot, 'ffmpeg.sh');
+  fs.writeFileSync(
+    ffmpeg,
+    `#!/bin/sh
+case "$*" in *libaom-av1*) [ -e '${noAv1}' ] && { echo crash >&2; exit 134; } ;; esac
+exec ffmpeg "$@"
+`,
+    { mode: 0o755 },
+  );
+  process.env.FFMPEG_PATH = ffmpeg;
+  return { storageRoot, noAv1 };
 });
 
 const hasFfmpeg = (() => {
@@ -268,6 +280,29 @@ describe('Videos for the home page (e2e)', () => {
   });
 
   describe.runIf(hasFfmpeg)('with ffmpeg', () => {
+    it('does without AV1 when that encoder crashes', async () => {
+      writeFileSync(noAv1, '');
+      try {
+        const videoId = await upload(
+          film(
+            'plain.mp4',
+            ...'-f lavfi -i testsrc2=size=640x360:rate=30:duration=1'.split(
+              ' ',
+            ),
+            ...'-c:v libx264 -pix_fmt yuv420p'.split(' '),
+          ),
+        );
+        const ready = await finished(videoId);
+        expect(ready).toMatchObject({ status: 'ready', problem: null });
+        for (const cut of ['desktop', 'mobile'])
+          expect(ready[cut].sources).toEqual([
+            { src: expect.stringMatching(/-h264$/), type: 'video/mp4' },
+          ]);
+      } finally {
+        rmSync(noAv1);
+      }
+    });
+
     it('makes four files and two pictures of an HDR film', async () => {
       // Black at first, with sound, a place and a phone, 60 pictures a second.
       const original = film(

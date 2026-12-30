@@ -186,7 +186,16 @@ export class VideoConverter implements OnModuleDestroy {
     const sources: StoredCut['sources'] = [];
     for (const codec of CODECS) {
       const output = join(folder, `${cut}.${codec}.mp4`);
-      await this.ffmpeg(encodeArgs(master, cut, codec, output), signal);
+      try {
+        await this.ffmpeg(encodeArgs(master, cut, codec, output), signal);
+      } catch (error) {
+        // Every browser plays the H.264 file, so a film can do without the smaller one.
+        if (codec !== 'av1' || signal.aborted) throw error;
+        this.logger.warn(
+          `${video.id} has no AV1 for ${cut}: ${(error as Error).message}`,
+        );
+        continue;
+      }
       const level = (await this.filmAt(output, signal))?.level ?? null;
       const fileId = newFileId(video, cut, codec);
       await this.disk.put(fileKey(fileId), createReadStream(output), {
